@@ -1,0 +1,30 @@
+name: Probe data source
+
+# Run by hand: can GitHub's servers reach the source, and does it have the data?
+# Logs are public. `invest` prints counts and field names only; never add --save here.
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Also check the data (needs the FINHAY_API_KEY secret)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: invest ping
+      - if: inputs.full
+        env:
+          FINHAY_API_KEY: ${{ secrets.FINHAY_API_KEY }}
+        run: invest probe
