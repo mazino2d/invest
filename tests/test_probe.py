@@ -1,99 +1,102 @@
-from datetime import UTC, datetime, timedelta
+from datetime import date, timedelta
 
 import httpx
 import pytest
 
 from invest import cli, probe
-from invest.config import ConfigError, finhay_api_key
-from invest.ingest.finhay import FinhayClient, FinhayError
+from invest.ingest.vndirect import VndirectClient
 
-NOW = datetime(2026, 1, 5, tzinfo=UTC)
-SECRET_FIGURE = 987654321
+TODAY = date(2026, 1, 5)
+SECRET_FIGURE = 987654.25
+QUARTER_ENDS = [
+    f"{year}-{end}" for year in range(2020, 2026) for end in ("03-31", "06-30", "09-30", "12-31")
+][:-1]
+YEAR_ENDS = [f"{year}-12-31" for year in range(2020, 2025)]
 
 
 def bars(count, skip=()):
-    return [
-        {"t": int((NOW - timedelta(days=i)).timestamp()), "c": SECRET_FIGURE}
-        for i in range(count)
-        if i not in skip
-    ]
+    price = {"close": SECRET_FIGURE, "adClose": SECRET_FIGURE, "basicPrice": SECRET_FIGURE}
+    days = [(i, TODAY - timedelta(days=i)) for i in reversed(range(count))]
+    return [{"date": str(day), **price} for i, day in days if i not in skip]
 
 
 def server(request):
     """A made-up source that has everything."""
-    params = request.url.params
-    if request.url.path.endswith("/history"):
-        data = {"series": bars(1300)}
-    elif params["page"] != "1" and "limit" not in params:
-        data = []
+    query = request.url.query.decode()
+    if "stock_prices" in request.url.path:
+        rows = bars(1300)
+    elif "ratios" in request.url.path:
+        rows = [{"reportDate": day, "value": SECRET_FIGURE} for day in QUARTER_ENDS]
     else:
-        quarterly = params["period"] == "quarterly"
-        size = 5 if "limit" in params else 12 if quarterly else 10
-        first = (int(params["page"]) - 1) * size
-        rows = range(first, min(first + size, 20 if quarterly else 6))
-        data = [
-            {
-                "year": 2025 - (i // 4 if quarterly else i),
-                "quarter": 4 - i % 4 if quarterly else None,
-                "nim": SECRET_FIGURE,
-                "tyle_noxau": SECRET_FIGURE,
-                "baophu_noxau": SECRET_FIGURE,
-            }
-            for i in rows
+        base = 100 if "code:VCB" in query else 0
+        rows = [
+            {"fiscalDate": day, "modelType": float(base + kind), "numericValue": SECRET_FIGURE}
+            for day in (YEAR_ENDS if "ANNUAL" in query else QUARTER_ENDS)
+            for kind in (1, 2, 3)
         ]
-    return httpx.Response(200, json={"error_code": "0", "data": data})
+    return httpx.Response(200, json={"data": rows, "totalElements": len(rows)})
 
 
 def test_price_check_finds_short_stale_and_broken_history():
-    assert probe.check_prices("AAA", bars(1300), NOW).ok
-    assert not probe.check_prices("AAA", [], NOW).ok
-    assert not probe.check_prices("AAA", bars(100), NOW).ok
-    assert not probe.check_prices("AAA", bars(1300, skip=range(500, 530)), NOW).ok
-    assert not probe.check_prices("AAA", bars(1300), NOW + timedelta(days=60)).ok
+    assert probe.check_prices("AAA", bars(1300), TODAY).ok
+    assert not probe.check_prices("AAA", [], TODAY).ok
+    assert not probe.check_prices("AAA", bars(100), TODAY).ok
+    assert not probe.check_prices("AAA", bars(1300, skip=range(500, 530)), TODAY).ok
+    assert not probe.check_prices("AAA", bars(1300), TODAY + timedelta(days=60)).ok
 
 
-def test_periods_without_figures_do_not_count():
-    rows = [{"year": 2025 - i, "x": 1 if i < 4 else None} for i in range(5)]
-    assert not probe.check_periods("AAA", "ratios annual", rows, "annual").ok
+@pytest.mark.parametrize(("adjusted", "ok"), [(50, True), (100, False)])
+def test_adjustment_check_follows_a_two_for_one_split(adjusted, ok):
+    before = {"close": 100, "adClose": adjusted, "basicPrice": 100}
+    after = {"close": 51, "adClose": 51, "basicPrice": 50}
+    check = probe.check_adjustment("AAA", [before, after])
+    assert check.ok is ok
+    assert check.detail.startswith("1 corporate actions")
 
 
-def test_missing_bank_fields_are_reported():
-    rows = [{"year": 2025 - i, "nim": 1} for i in range(5)]
-    result = {c.name: c.ok for c in probe.check_bank_fields("AAA", rows, "annual")}
-    assert result == {
-        "net interest margin annual": True,
-        "bad debt annual": False,
-        "bad debt coverage annual": False,
-    }
+def test_adjustment_check_tolerates_a_slightly_wrong_reference_price():
+    before = {"close": 106.7, "adClose": 106.7, "basicPrice": 106}
+    after = {"close": 104.9, "adClose": 104.9, "basicPrice": 104.9}
+    check = probe.check_adjustment("AAA", [before, after])
+    assert check.ok
+    assert check.detail.endswith("1 small differences")
 
 
-def test_run_reports_no_figures_and_saves_raw_data(tmp_path):
-    client = FinhayClient("k", httpx.MockTransport(server), lambda _: None)
-    checks = probe.run(client, NOW, tmp_path / "raw")
-    assert not any(str(SECRET_FIGURE) in check.detail for check in checks)
-    assert all(check.ok for check in checks if check.name == "prices")
-    assert all(check.ok for check in checks if "statement annual" in check.name)
-    assert (tmp_path / "raw" / "VCB-ratios-annual.json").exists()
+def test_statement_check_finds_missing_and_stale_periods():
+    def rows(days, value=1):
+        return [
+            {"fiscalDate": day, "modelType": kind, "numericValue": value}
+            for day in days
+            for kind in (1, 2, 3)
+        ]
+
+    def passes(rows, today=TODAY):
+        return all(c.ok for c in probe.check_statements("AAA", rows, "ANNUAL", today))
+
+    assert passes(rows(YEAR_ENDS))
+    assert not passes(rows(YEAR_ENDS[1:]))
+    assert not passes(rows(YEAR_ENDS, value=None))
+    assert not passes(rows(YEAR_ENDS), today=date(2026, 12, 31))
 
 
-def test_run_stops_when_the_key_is_refused():
-    refused = httpx.Response(401, json={"error_code": "AUTH_KEY_EXPIRED", "message": "old"})
-    with pytest.raises(FinhayError, match="AUTH_KEY_EXPIRED"):
-        probe.run(FinhayClient("k", httpx.MockTransport(lambda _: refused)), NOW)
+def test_run_passes_prints_no_figures_and_saves_raw_data(tmp_path):
+    client = VndirectClient(httpx.MockTransport(server), lambda _: None)
+    checks = probe.run(client, TODAY, tmp_path / "raw")
+    assert len(checks) == 3 * (2 + 6) + 3
+    assert all(check.ok for check in checks)
+    assert not any("987654" in check.detail for check in checks)
+    assert (tmp_path / "raw" / "VCB-bad-debt.json").exists()
+
+
+def test_run_reports_every_failure_instead_of_stopping():
+    client = VndirectClient(httpx.MockTransport(lambda _: httpx.Response(403)), lambda _: None)
+    checks = probe.run(client, TODAY)
+    assert len(checks) == 3 * 3 + 3
+    assert not any(check.ok for check in checks)
 
 
 def test_refuses_to_save_inside_a_git_repo(tmp_path, capsys):
     (tmp_path / ".git").mkdir()
-    assert cli.main(["probe", "--save", str(tmp_path / "data")]) == 1
+    with pytest.raises(SystemExit):
+        cli.main(["probe", "--save", str(tmp_path / "data")])
     assert "outside a git repo" in capsys.readouterr().err
-
-
-def test_key_comes_from_the_environment_then_the_file(tmp_path, monkeypatch):
-    monkeypatch.delenv("FINHAY_API_KEY", raising=False)
-    file = tmp_path / "finhay.env"
-    with pytest.raises(ConfigError):
-        finhay_api_key(file)
-    file.write_text('OTHER=1\nexport FINHAY_API_KEY="from-file"\n')
-    assert finhay_api_key(file) == "from-file"
-    monkeypatch.setenv("FINHAY_API_KEY", "from-env")
-    assert finhay_api_key(file) == "from-env"

@@ -1,25 +1,28 @@
-"""Does the source have what the analysis needs? Reports counts and field names only."""
+"""Does the source have what the analysis needs? Reports counts and dates only."""
 
 import json
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import date, timedelta
+from itertools import pairwise
 from pathlib import Path
 
-from invest.ingest.finhay import FinhayClient, FinhayError, Row
+from invest.ingest.vndirect import Row, VndirectClient, VndirectError
 
 SYMBOLS = {"VCB": True, "FPT": False, "HPG": False}  # symbol -> is a bank
-STATEMENTS = ("income-statement", "balance-sheet", "cash-flow")
 YEARS_NEEDED = 5
-BARS_NEEDED = 5 * 240  # about five years of trading days
+BARS_NEEDED = YEARS_NEEDED * 240
 MAX_GAP_DAYS = 15  # the Tet holiday closes the market for up to about ten days
-MAX_AGE_DAYS = 15
+MAX_PRICE_AGE_DAYS = 15
+MAX_ADJUSTMENT_ERROR = 0.03
+MAX_REPORT_AGE_DAYS = {"ANNUAL": 480, "QUARTER": 150}  # period end to the next report
 
-# Finhay does not document its bank fields, so these are guesses at the names. When one is
-# not found, read the full field list in the saved responses before giving up on it.
-BANK_FIELDS = {
-    "net interest margin": ("nim",),
-    "bad debt": ("noxau", "npl"),
-    "bad debt coverage": ("baophu", "llr", "coverage"),
+# Banks use 101, 102 and 103 for the same three statements.
+STATEMENTS = {1: "balance sheet", 2: "income statement", 3: "cash flow"}
+BANK_RATIOS = {
+    "bad debt": "BAD_LOANS_RATIO_AQ",
+    "bad debt coverage": "PROVISION_BAD_LOANS_AQ",
+    "net interest margin": "NET_INTEREST_MARGIN_TR_AVG5Q",
 }
 
 
@@ -31,103 +34,101 @@ class Check:
     detail: str
 
 
-def run(client: FinhayClient, now: datetime, save_to: Path | None = None) -> list[Check]:
+def run(client: VndirectClient, today: date, save_to: Path | None = None) -> list[Check]:
     checks: list[Check] = []
+    since = date(today.year - YEARS_NEEDED - 1, 1, 1)
+
+    def fetch(symbol: str, name: str, call) -> list[Row] | None:
+        try:
+            rows = call()
+        except VndirectError as error:
+            checks.append(Check(symbol, name, False, str(error)))
+            return None
+        if save_to:
+            save_to.mkdir(parents=True, exist_ok=True)
+            target = save_to / f"{symbol}-{name.replace(' ', '-')}.json"
+            target.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+        return rows
+
     for symbol, is_bank in SYMBOLS.items():
-
-        def fetch(name: str, call, symbol=symbol) -> list[Row] | None:
-            try:
-                rows = call()
-            except FinhayError as error:
-                if error.code.startswith("AUTH_"):
-                    raise  # every other request would fail the same way
-                # The message comes from the server, so only the code is reported.
-                checks.append(Check(symbol, name, False, f"request failed: {error.code}"))
-                return None
-            if save_to:
-                save_to.mkdir(parents=True, exist_ok=True)
-                target = save_to / f"{symbol}-{name.replace(' ', '-')}.json"
-                target.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-            return rows
-
-        start = now - timedelta(days=365 * 10)
-        bars = fetch("prices", lambda s=symbol, f=start: client.price_history(s, f, now))
+        bars = fetch(symbol, "prices", lambda s=symbol: client.prices(s, since))
         if bars is not None:
-            checks.append(check_prices(symbol, bars, now))
-
-        for kind in STATEMENTS:
-            for period in ("annual", "quarterly"):
-                name = f"{kind} {period}"
-                rows = fetch(name, lambda s=symbol, k=kind, p=period: client.statements(s, k, p))
-                if rows is not None:
-                    checks.append(check_periods(symbol, name, rows, period))
-
-        for period in ("annual", "quarterly"):
-            name = f"ratios {period}"
-            rows = fetch(name, lambda s=symbol, p=period: client.ratios(s, p))
-            if rows is None:
-                continue
-            checks.append(check_periods(symbol, name, rows, period))
-            if is_bank:
-                checks.extend(check_bank_fields(symbol, rows, period))
+            checks += [check_prices(symbol, bars, today), check_adjustment(symbol, bars)]
+        for period in ("ANNUAL", "QUARTER"):
+            name = f"statements {period.lower()}"
+            rows = fetch(symbol, name, lambda s=symbol, p=period: client.statements(s, p, since))
+            if rows is not None:
+                checks += check_statements(symbol, rows, period, today)
+        for label, code in BANK_RATIOS.items() if is_bank else ():
+            rows = fetch(symbol, label, lambda s=symbol, c=code: client.ratio(s, c, since))
+            if rows is not None:
+                dates = {row["reportDate"] for row in rows if row.get("value") is not None}
+                checks.append(_periods(symbol, label, dates, "QUARTER", today))
     return checks
 
 
-def check_prices(symbol: str, bars: list[Row], now: datetime) -> Check:
-    days = sorted(
-        datetime.fromtimestamp(bar["t"], UTC).date()
-        for bar in bars
-        if bar.get("t") is not None and bar.get("c") is not None
-    )
+def check_prices(symbol: str, bars: list[Row], today: date) -> Check:
+    days = [date.fromisoformat(bar["date"]) for bar in bars if bar.get("adClose")]
     if not days:
         return Check(symbol, "prices", False, "no bars")
-    gap = max(((b - a).days for a, b in zip(days, days[1:], strict=False)), default=0)
-    age = (now.astimezone(UTC).date() - days[-1]).days
+    gap = max(((b - a).days for a, b in pairwise(days)), default=0)
+    duplicates = len(days) - len(set(days))
     ok = (
         len(days) >= BARS_NEEDED
-        and len(set(days)) == len(days)
+        and duplicates == 0
         and gap <= MAX_GAP_DAYS
-        and age <= MAX_AGE_DAYS
+        and (today - days[-1]).days <= MAX_PRICE_AGE_DAYS
     )
     detail = (
-        f"{len(days)} bars, {len(days) - len(set(days))} duplicates, "
-        f"{days[0]} to {days[-1]}, longest gap {gap} days"
+        f"{len(days)} bars, {duplicates} duplicates, {days[0]} to {days[-1]}, "
+        f"longest gap {gap} days"
     )
     return Check(symbol, "prices", ok, detail)
 
 
-def check_periods(symbol: str, name: str, rows: list[Row], period: str) -> Check:
-    found = {_period(row) for row in rows if _fields(row) and row.get("year")}
-    needed = YEARS_NEEDED * (4 if period == "quarterly" else 1)
-    fields = {field for row in rows for field in _fields(row)}
-    span = f", {_label(min(found))} to {_label(max(found))}" if found else ""
-    detail = f"{len(found)} of {needed} periods{span}, {len(fields)} fields"
-    return Check(symbol, name, len(found) >= needed, detail)
+def check_adjustment(symbol: str, bars: list[Row]) -> Check:
+    """Adjusted prices must move by the same factor as the exchange's reference price.
+
+    On an ex-date the exchange sets the reference below the previous close. The adjusted
+    series has to absorb exactly that drop, or moving averages would see a false crash.
+
+    A small difference is reported but passes: VNDIRECT recorded a wrong reference price on
+    2021-06-04 and 2022-08-24, by up to 1.7%, while its adjusted price was right.
+    """
+    events = small = wrong = 0
+    for before, after in pairwise(bars):
+        values = [before.get("close"), before.get("adClose"), after.get("close")]
+        values += [after.get("adClose"), after.get("basicPrice")]
+        if not all(values):
+            continue
+        close, ad_close, next_close, next_ad_close, reference = values
+        expected = reference / close
+        actual = (ad_close / close) / (next_ad_close / next_close)
+        if abs(expected - 1) > 0.005 or abs(actual - 1) > 0.005:
+            events += 1
+            difference = abs(actual - expected)
+            wrong += difference > MAX_ADJUSTMENT_ERROR
+            small += 0.005 < difference <= MAX_ADJUSTMENT_ERROR
+    detail = f"{events} corporate actions, {wrong} adjusted wrongly, {small} small differences"
+    return Check(symbol, "adjusted prices", bool(bars) and wrong == 0, detail)
 
 
-def check_bank_fields(symbol: str, rows: list[Row], period: str) -> list[Check]:
-    needed = YEARS_NEEDED * (4 if period == "quarterly" else 1)
-    checks = []
-    for label, hints in BANK_FIELDS.items():
-        counts: dict[str, int] = {}
-        for row in rows:
-            for field in _fields(row):
-                if any(hint in field.lower().replace("_", "") for hint in hints):
-                    counts[field] = counts.get(field, 0) + 1
-        detail = ", ".join(f"{field} in {n} periods" for field, n in sorted(counts.items()))
-        ok = max(counts.values(), default=0) >= needed
-        checks.append(Check(symbol, f"{label} {period}", ok, detail or "no matching field"))
-    return checks
+def check_statements(symbol: str, rows: list[Row], period: str, today: date) -> list[Check]:
+    dates: dict[int, set[str]] = defaultdict(set)
+    for row in rows:
+        if row.get("numericValue") is not None:
+            dates[int(row["modelType"]) % 100].add(row["fiscalDate"])
+    return [
+        _periods(symbol, f"{label} {period.lower()}", dates[kind], period, today)
+        for kind, label in STATEMENTS.items()
+    ]
 
 
-def _fields(row: Row) -> set[str]:
-    return {k for k, v in row.items() if v is not None and k not in ("year", "quarter")}
-
-
-def _period(row: Row) -> tuple[int, int]:
-    return int(row["year"]), int(row.get("quarter") or 0)
-
-
-def _label(period: tuple[int, int]) -> str:
-    year, quarter = period
-    return f"{year}Q{quarter}" if quarter else str(year)
+def _periods(symbol: str, name: str, dates: set[str], period: str, today: date) -> Check:
+    needed = YEARS_NEEDED * (4 if period == "QUARTER" else 1)
+    if not dates:
+        return Check(symbol, name, False, "no periods")
+    latest = date.fromisoformat(max(dates))
+    fresh = today - latest <= timedelta(days=MAX_REPORT_AGE_DAYS[period])
+    detail = f"{len(dates)} of {needed} periods, {min(dates)} to {latest}"
+    return Check(symbol, name, len(dates) >= needed and fresh, detail)
