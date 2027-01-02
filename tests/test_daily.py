@@ -221,6 +221,26 @@ def test_long_messages_are_split_between_lines():
     assert "\n".join(parts).splitlines() == lines
 
 
+def test_each_stock_in_a_message_links_to_its_page(world):
+    sent = []
+
+    def telegram(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(telegram)
+    world.run(EVENING, send=Telegram("SECRET", "1", transport, "https://site.test/").send)
+    text = sent[0]["text"].encode("utf-16-le")  # the units Telegram counts in
+    linked = {
+        text[2 * e["offset"] : 2 * (e["offset"] + e["length"])].decode("utf-16-le"): e["url"]
+        for e in sent[0]["entities"]
+    }
+    assert linked == {s: f"https://site.test/stocks/{s}" for s in ("AAA", "BBB")}
+
+    Telegram("SECRET", "1", transport).send("• AAA 10.500")
+    assert sent[1]["entities"] == []
+
+
 def test_telegram_errors_never_show_the_token():
     def unreachable(request):
         raise httpx.ConnectError(f"no route to {request.url}")
@@ -239,7 +259,7 @@ def test_telegram_refusal_says_why():
 
 
 def test_telegram_config_comes_from_the_environment_or_a_file(tmp_path, monkeypatch):
-    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+    for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "DASHBOARD_URL"):
         monkeypatch.delenv(name, raising=False)
     file = tmp_path / "telegram.env"
     with pytest.raises(NotifyError):
