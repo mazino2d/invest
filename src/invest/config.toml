@@ -12,6 +12,11 @@ buffer = 0.02
 # ...or closes on the other side of it this many days in a row.
 confirm_days = 5
 
+[signal]
+version = 1
+# A stock stays cheap, or expensive, until its price is this far past the limit.
+price_buffer = 0.03
+
 [value]
 version = 1
 # How far below the base value the price must be.

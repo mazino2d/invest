@@ -4,11 +4,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from invest import technical, value
+from invest import signals, technical, value
 from invest.core import Config, DataError, last_final_day, weekdays_after
 from invest.ingest import fundamentals, prices
 from invest.ingest.vndirect import VndirectClient, VndirectError
-from invest.notify import describe
+from invest.notify import report
 from invest.store import Row, Store
 
 # Without a holiday calendar, a few days without prices may be a holiday or a dead source.
@@ -36,6 +36,7 @@ def run(
 ) -> Result:
     result = Result()
     views: dict[str, Views] = {}
+    notified = store.notified()
     for symbol in _members(client, store, config, now, result):
         try:
             # Keep the stored prices and the last verdict rather than act on bad data.
@@ -44,7 +45,7 @@ def run(
             store.save_prices(symbol, rows)
             result.updated[symbol] = rows[-1]["date"]
             _refresh_fundamentals(client, store, symbol, now, result)
-            views[symbol] = {
+            lenses = {
                 technical.LENS: technical.view(symbol, rows, config.technical, now),
                 value.LENS: value.view(
                     symbol,
@@ -55,13 +56,22 @@ def run(
                     now,
                 ),
             }
+            signal = signals.view(
+                lenses[value.LENS],
+                lenses[technical.LENS],
+                notified.get(f"{signals.LENS}/{symbol}"),
+                config.value.margin_of_safety,
+                config.signal,
+                now,
+            )
+            views[symbol] = {**lenses, signals.LENS: signal}
         except (VndirectError, DataError) as error:
             result.problems.append(f"{symbol}: {error}")
             continue
         for view in views[symbol].values():
             store.save_view(view)
 
-    for text, sent in _messages(result, views, store.notified(), now, weekly):
+    for text, sent in _messages(result, views, notified, now, weekly):
         send(text)
         # Only after sending: a failed message is tried again on the next run.
         if sent:
@@ -112,7 +122,7 @@ def _refresh_fundamentals(
 def _messages(
     result: Result, views: dict[str, Views], notified: dict[str, str], now: datetime, weekly: bool
 ) -> list[tuple[str, dict[str, str]]]:
-    """Each message, with the verdicts it tells the reader about."""
+    """Each message, with the states it tells the reader about."""
     messages: list[tuple[str, dict[str, str]]] = []
     if result.problems:
         lines = result.problems[:MAX_PROBLEMS_SHOWN]
@@ -132,27 +142,16 @@ def _messages(
         text = f"🔁 VN30 thêm {', '.join(result.joined)}, bỏ {', '.join(result.left)}"
         messages.append((text, {}))
 
-    shown = [v for v in views.values() if weekly or _is_news(v, notified)]
+    states = {_key(v[signals.LENS]): v[signals.LENS]["verdict"] for v in views.values()}
+    news = {key: state for key, state in states.items() if notified.get(key) != state}
+    shown = [v for v in views.values() if weekly or _key(v[signals.LENS]) in news]
     if shown:
-        shown.sort(key=_rank)
-        title = "Tổng kết tuần" if weekly else "Thay đổi trạng thái" if notified else "Bắt đầu"
-        day = max(v[technical.LENS]["date"] for v in shown)
-        text = "\n".join([f"📊 {title}, giá ngày {day:%d/%m/%Y}", *map(describe, shown)])
-        sent = {_key(view): view["verdict"] for v in shown for view in v.values()}
-        messages.append((text, sent))
+        known = any(key.startswith(f"{signals.LENS}/") for key in notified)
+        title = "Tổng kết tuần" if weekly else "Thay đổi trạng thái" if known else "Bắt đầu"
+        day = max(v[signals.LENS]["date"] for v in shown)
+        text = f"📊 {title}, giá ngày {day:%d/%m/%Y}\n\n{report(shown)}"
+        messages.append((text, states if weekly else news))
     return messages
-
-
-def _is_news(views: Views, notified: dict[str, str]) -> bool:
-    """A change in value is news. A change in trend is, only for a stock worth buying."""
-    changed = {lens for lens, view in views.items() if notified.get(_key(view)) != view["verdict"]}
-    good = views[value.LENS]["verdict"] in ("positive", "neutral")
-    return value.LENS in changed or (good and technical.LENS in changed)
-
-
-def _rank(views: Views) -> tuple[int, str]:
-    view = views[value.LENS]
-    return ["positive", "neutral", "negative", "no_data"].index(view["verdict"]), view["symbol"]
 
 
 def _key(view: Row) -> str:

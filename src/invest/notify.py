@@ -13,6 +13,17 @@ TOKEN, CHAT = "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
 
 MAX_LENGTH = 4000  # Telegram refuses messages over 4096 characters
 
+# In the order a message shows them.
+STATES = {
+    "act": "🟢 Xem kỹ ngay",
+    "wait": "🔵 Chờ tạo nền",
+    "watch": "🟡 Theo dõi",
+    "expensive": "🟠 Đã đắt",
+    "skip": "⚫ Bỏ qua, chưa đủ rẻ và xu hướng gãy",
+    "failed": "🔴 Bỏ qua, trượt tiêu chí",
+    "no_data": "⚪ Chưa đủ dữ liệu",
+}
+
 FILTERS = {
     "roe": "ROE",
     "bad_debt": "nợ xấu",
@@ -75,24 +86,45 @@ def split(text: str) -> list[str]:
     return [part.rstrip("\n") for part in parts]
 
 
+def report(stocks: list[dict[str, Row]]) -> str:
+    """Every stock under its state: the cheapest first, or by name where no price is shown."""
+    groups = []
+    for state, title in STATES.items():
+        members = [views for views in stocks if views["signal"]["verdict"] == state]
+        if members:
+            members.sort(key=_dearness)
+            groups.append("\n".join([title, *map(describe, members)]))
+    return "\n\n".join(groups)
+
+
 def describe(views: dict[str, Row]) -> str:
-    """One line for one stock, from its value and technical views."""
-    view = views["value"]
+    """One line for one stock, from its views."""
+    view, signal = views["value"], views["signal"]
     evidence = json.loads(view["evidence"])
-    start = f"{view['symbol']} {_thousands(evidence['price'])}"
-    trend = _trend(views["technical"])
+    match view["verdict"]:
+        case "positive" | "neutral":
+            details = f"{_value(evidence)}. {_trend(views['technical'])}"
+        case "negative":
+            details = "trượt " + ", ".join(FILTERS[name] for name in evidence["failed"])
+        case _:
+            details = f"chưa định giá được. {_trend(views['technical'])}"
     warnings = ", ".join(FILTERS[name] for name in evidence.get("warnings", []))
     warned = f". ⚠️ {warnings}" if warnings else ""
-    match view["verdict"]:
-        case "positive":
-            return f"🟢 {start}: tốt và rẻ, {_value(evidence)}. {trend}{warned}"
-        case "neutral":
-            return f"🟡 {start}: tốt, chưa đủ rẻ, {_value(evidence)}. {trend}{warned}"
-        case "negative":
-            failed = ", ".join(FILTERS[name] for name in evidence["failed"])
-            return f"🔴 {start}: trượt {failed}{warned}"
-        case _:
-            return f"⚪ {start}: chưa định giá được. {trend}"
+    previous = json.loads(signal["evidence"])["previous"]
+    moved = f" (trước: {_name(previous)})" if previous and previous != signal["verdict"] else ""
+    return f"• {view['symbol']} {_thousands(evidence['price'])}{moved}: {details}{warned}"
+
+
+def _name(state: str) -> str:
+    return STATES[state].split(" ", 1)[1].lower()
+
+
+def _dearness(views: dict[str, Row]) -> tuple[float, str]:
+    signal = views["signal"]
+    margin = json.loads(signal["evidence"])["margin"]
+    if margin is None or signal["verdict"] == "failed":
+        margin = float("-inf")
+    return -margin, signal["symbol"]
 
 
 def _value(evidence: dict) -> str:
