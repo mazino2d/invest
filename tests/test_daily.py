@@ -1,11 +1,12 @@
 import json
 from datetime import UTC, date, datetime, timedelta
+from typing import get_args
 
 import httpx
 import pytest
 from conftest import FRIDAY, bars
 
-from invest import cli, notify
+from invest import cli, notify, signals
 from invest.core import DataError, last_final_day, weekdays_after
 from invest.notify import NotifyError, Telegram, describe
 from invest.store import Store
@@ -40,7 +41,8 @@ def test_reports_a_price_that_became_cheap(world):
     world.market["AAA"] = bars(*[20 * 0.9**i for i in range(12)], last=monday)
     world.store.save_prices("AAA", [])
     world.run(EVENING + timedelta(days=3))
-    assert "🟢 AAA" in world.messages[-1]
+    assert "🔵 Chờ tạo nền\n• AAA" in world.messages[-1]
+    assert "(trước: " in world.messages[-1]
 
 
 def test_a_message_that_failed_is_sent_on_the_next_run(world):
@@ -172,22 +174,42 @@ def test_message_lines():
         "evidence": '{"average": 59490, "average_days": 200, "distance": -0.2595}',
     }
 
-    def line(verdict, **evidence):
+    def line(verdict, state="skip", previous=None, **evidence):
         evidence = json.dumps({"price": 44050, **evidence})
         view = {"symbol": "AAA", "verdict": verdict, "evidence": evidence}
-        return describe({"value": view, "technical": technical})
+        signal = {"verdict": state, "evidence": json.dumps({"previous": previous})}
+        return describe({"value": view, "technical": technical, "signal": signal})
 
     values = {"value_low": 44245, "value_base": 53351, "value_high": 68928}
     assert line("neutral", margin=0.1743, **values) == (
-        "🟡 AAA 44.050: tốt, chưa đủ rẻ, giá trị 53.351 (44.245–68.928), rẻ hơn 17%. "
-        "Xu hướng gãy, -26% so với MA200"
+        "• AAA 44.050: giá trị 53.351 (44.245–68.928), rẻ hơn 17%. Xu hướng gãy, -26% so với MA200"
     )
+    moved = line("neutral", state="expensive", previous="watch", margin=-0.05, **values)
+    assert moved.startswith("• AAA 44.050 (trước: theo dõi): ")
+    assert "(trước" not in line("neutral", previous="skip", margin=0.1, **values)
     assert "đắt hơn 5%" in line("neutral", margin=-0.05, **values)
-    assert line("negative", failed=["roe", "bad_debt"]) == "🔴 AAA 44.050: trượt ROE, nợ xấu"
+    assert line("negative", failed=["roe", "bad_debt"]) == "• AAA 44.050: trượt ROE, nợ xấu"
     assert line("negative", failed=["roe"], warnings=["accrued_interest"]).endswith(
         "trượt ROE. ⚠️ lãi dự thu"
     )
-    assert line("no_data").startswith("⚪ AAA 44.050: chưa định giá được")
+    assert line("no_data").startswith("• AAA 44.050: chưa định giá được")
+
+
+def test_a_trend_change_that_keeps_the_state_is_not_news(world):
+    """AAA is above its high value, so it is expensive in any trend."""
+    world.market["AAA"] = bars(90, 90, 90, 95)
+    world.run(EVENING)
+    assert "🟠 Đã đắt\n• AAA" in world.messages[0]
+    monday = FRIDAY + timedelta(days=3)
+    world.market["AAA"] = bars(90, 90, 90, 95, 95, 95, 85, last=monday)
+    world.market["BBB"] = bars(20, 20, 20, 19, 19, 19, 19, last=monday)
+    world.run(EVENING + timedelta(days=3))
+    assert world.store.views("technical", monday)[0]["verdict"] == "negative"
+    assert len(world.messages) == 1
+
+
+def test_every_state_has_a_name_for_the_reader():
+    assert tuple(notify.STATES) == get_args(signals.State)
 
 
 def test_every_filter_has_a_name_for_the_reader(world):

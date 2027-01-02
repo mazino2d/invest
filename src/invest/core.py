@@ -12,6 +12,7 @@ import pyarrow as pa
 MARKET_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 DAY_FINAL_AT = time(15, 30)  # trading ends at 15:00; leave time for the last figures
 
+# What a lens says. The signal lens writes its own states instead: see signals.py.
 Verdict = Literal["positive", "neutral", "negative", "no_data"]
 
 PRICES = pa.schema(
@@ -123,11 +124,18 @@ class ValueRule:
 
 
 @dataclass(frozen=True)
+class SignalRule:
+    version: int
+    price_buffer: float
+
+
+@dataclass(frozen=True)
 class Config:
     index: str
     index_size: int
     technical: TechnicalRule
     value: ValueRule
+    signal: SignalRule
 
 
 def load_config() -> Config:
@@ -140,6 +148,7 @@ def load_config() -> Config:
         index_size=raw["index_size"],
         technical=TechnicalRule(**raw["technical"]),
         value=ValueRule(filters=filters, **scenarios, **value),
+        signal=SignalRule(**raw["signal"]),
     )
 
 

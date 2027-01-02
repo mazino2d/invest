@@ -5,7 +5,7 @@ statements/<symbol>.parquet     every version of every reported figure
 ratios/<symbol>.parquet         ratios from the source, replaced when refreshed
 index.json                      members of the index, one entry per change
 views/<lens>/<date>.parquet     what each lens said on each day, one row per asset
-notified.json                   the last verdict sent to Telegram: {"<lens>/<symbol>": ...}
+notified.json                   the last state sent to Telegram: {"<lens>/<symbol>": ...}
 """
 
 import json
