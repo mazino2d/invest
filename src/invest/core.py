@@ -4,6 +4,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from importlib.resources import files
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -162,3 +163,12 @@ def weekdays_after(start: date, end: date) -> int:
     """Weekdays after `start`, up to and including `end`. Holidays are not known here."""
     days = (start + timedelta(days=i) for i in range(1, (end - start).days + 1))
     return sum(day.weekday() < 5 for day in days)
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    """Settings of this machine, as NAME=value lines."""
+    if not path.exists():
+        return {}
+    lines = [line for line in path.read_text().splitlines() if "=" in line]
+    pairs = (line.strip().removeprefix("export ").partition("=") for line in lines)
+    return {name.strip(): value.strip().strip("\"'") for name, _, value in pairs}

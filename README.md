@@ -35,6 +35,7 @@ python3.12 -m venv .venv
 | `invest daily --weekly` | The same, but report every stock |
 | `invest daily --print` | Print the messages instead of sending them. Refused in CI, where logs are public |
 | `invest dashboard` | Write the private pages from the stored data |
+| `invest pull` | Copy the stored data to this machine as a DuckDB file, for analysis |
 | `invest probe` | Check that the source has the prices and reports the analysis needs |
 | `invest probe --save DIR` | Also save the raw responses to `DIR` |
 
@@ -44,6 +45,20 @@ Data directories inside a git repo are refused. Commands exit with 1 when someth
 
 To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=` in
 `~/.config/invest/telegram.env`. Add `DASHBOARD_URL=` to link each stock to its page.
+
+### Analysis on a laptop
+
+```bash
+.venv/bin/pip install -e ".[warehouse]"
+.venv/bin/invest pull
+```
+
+`pull` copies the bucket one way to `~/.local/share/invest/warehouse`, or `--out DIR`, and
+builds `invest.duckdb` there. `TABLES.md` beside it describes every table and column. It needs
+`gcloud`, signed in to an account that can read the bucket, and `~/.config/invest/warehouse.env`
+with `DATA_BUCKET=` and, if it is not gcloud's default account, `GCLOUD_ACCOUNT=`.
+
+Each run builds the database again, so keep notes and your own tables in another file.
 
 ## How it works
 
