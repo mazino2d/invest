@@ -1,1 +1,1 @@
-"""Investment analysis: value decides what to look at, technicals decide when."""
+"""Investment analysis: value decides, the trend is for reference."""

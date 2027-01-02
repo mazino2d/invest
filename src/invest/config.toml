@@ -13,7 +13,7 @@ buffer = 0.02
 confirm_days = 5
 
 [signal]
-version = 1
+version = 2
 # A stock stays cheap, or expensive, until its price is this far past the limit.
 price_buffer = 0.03
 

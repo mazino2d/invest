@@ -23,15 +23,13 @@ def test_first_run_introduces_every_stock_then_stays_silent(world):
     assert len(world.messages) == 1
 
 
-def test_reports_a_new_trend_only_for_good_stocks(world):
-    world.ratios["AAA"]["BAD_LOANS_RATIO_AQ"] = 0.05
+def test_a_new_trend_is_not_news(world):
     world.run(EVENING)
     monday = FRIDAY + timedelta(days=3)
-    world.market["AAA"] = bars(10, 10, 10, 10.5, 10.5, 10.5, 9.6, last=monday)
     world.market["BBB"] = bars(20, 20, 20, 19, 19, 19, 21, last=monday)
     world.run(EVENING + timedelta(days=3))
-    assert len(world.messages) == 2
-    assert "BBB" in world.messages[1] and "AAA" not in world.messages[1]
+    assert world.store.views("technical", monday)[0]["verdict"] == "positive"
+    assert len(world.messages) == 1
 
 
 def test_reports_a_price_that_became_cheap(world):
@@ -41,7 +39,8 @@ def test_reports_a_price_that_became_cheap(world):
     world.market["AAA"] = bars(*[20 * 0.9**i for i in range(12)], last=monday)
     world.store.save_prices("AAA", [])
     world.run(EVENING + timedelta(days=3))
-    assert "🔵 Chờ tạo nền\n• AAA" in world.messages[-1]
+    assert "🟢 Xem kỹ ngay\n• AAA" in world.messages[-1]
+    assert "⚠️ giá đang trong xu hướng giảm" in world.messages[-1]
     assert "(trước: " in world.messages[-1]
 
 
@@ -195,17 +194,10 @@ def test_message_lines():
     assert line("no_data").startswith("• AAA 44.050: chưa định giá được")
 
 
-def test_a_trend_change_that_keeps_the_state_is_not_news(world):
-    """AAA is above its high value, so it is expensive in any trend."""
-    world.market["AAA"] = bars(90, 90, 90, 95)
+def test_a_state_from_an_older_rule_is_replaced_without_naming_it(world):
+    world.store.save_notified({"signal/AAA": "wait", "signal/BBB": "watch"})
     world.run(EVENING)
-    assert "🟠 Đã đắt\n• AAA" in world.messages[0]
-    monday = FRIDAY + timedelta(days=3)
-    world.market["AAA"] = bars(90, 90, 90, 95, 95, 95, 85, last=monday)
-    world.market["BBB"] = bars(20, 20, 20, 19, 19, 19, 19, last=monday)
-    world.run(EVENING + timedelta(days=3))
-    assert world.store.views("technical", monday)[0]["verdict"] == "negative"
-    assert len(world.messages) == 1
+    assert "• AAA 10.500: " in world.messages[0] and "BBB" not in world.messages[0]
 
 
 def test_every_state_has_a_name_for_the_reader():

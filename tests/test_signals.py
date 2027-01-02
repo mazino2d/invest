@@ -9,46 +9,37 @@ from invest.core import SignalRule
 RULE = SignalRule(version=1, price_buffer=0.03)
 
 
-def state(value="neutral", margin=0.1, trend="positive", previous=None):
+def state(value="neutral", margin=0.1, previous=None):
     """For a stock worth 100, or 150 in the high scenario."""
-
-    def row(lens, verdict, **evidence):
-        return {
-            "symbol": "AAA",
-            "date": date(2026, 1, 9),
-            "lens": lens,
-            "verdict": verdict,
-            "reason": "",
-            "evidence": json.dumps(evidence),
-            "rule_version": 1,
-        }
 
     price = 100 if margin is None else 100 * (1 - margin)
     figures = {"price": price, "margin": margin, "value_high": 90 if margin is None else 150}
-    views = row("value", value, **figures), row("technical", trend)
-    return signals.view(*views, previous, 0.30, RULE, datetime.now(UTC))["verdict"]
+    view = {
+        "symbol": "AAA",
+        "date": date(2026, 1, 9),
+        "verdict": value,
+        "reason": "",
+        "evidence": json.dumps(figures),
+        "rule_version": 1,
+    }
+    return signals.view(view, previous, 0.30, RULE, datetime.now(UTC))["verdict"]
 
 
 @pytest.mark.parametrize(
-    ("margin", "trend", "expected"),
+    ("margin", "expected"),
     [
-        (0.30, "positive", "act"),
-        (0.30, "negative", "wait"),
-        (0.29, "positive", "watch"),
-        (0.29, "negative", "skip"),
-        (-0.49, "positive", "watch"),  # above the base value, within the high one
-        (-0.49, "negative", "skip"),
-        (-0.51, "positive", "expensive"),
-        (-0.51, "negative", "expensive"),
-        (None, "positive", "expensive"),  # the business is worth nothing to its owners
-        (0.30, "no_data", "no_data"),
+        (0.30, "act"),
+        (0.29, "watch"),
+        (-0.49, "watch"),  # above the base value, within the high one
+        (-0.51, "expensive"),
+        (None, "expensive"),  # the business is worth nothing to its owners
     ],
 )
-def test_state_of_a_good_stock(margin, trend, expected):
-    assert state(margin=margin, trend=trend) == expected
+def test_state_of_a_good_stock(margin, expected):
+    assert state(margin=margin) == expected
 
 
-def test_price_and_trend_cannot_save_a_bad_stock():
+def test_price_cannot_save_a_bad_stock():
     assert state("negative", margin=0.9) == "failed"
     assert state("no_data", margin=None) == "no_data"
 
@@ -57,7 +48,6 @@ def test_price_and_trend_cannot_save_a_bad_stock():
     ("previous", "margin", "expected"),
     [
         ("act", 0.28, "act"),
-        ("wait", 0.28, "act"),  # only the trend changed
         ("act", 0.26, "watch"),
         ("watch", 0.28, "watch"),
         ("expensive", -0.47, "expensive"),

@@ -16,10 +16,8 @@ MAX_LENGTH = 4000  # Telegram refuses messages over 4096 characters
 # In the order a message shows them.
 STATES = {
     "act": "🟢 Xem kỹ ngay",
-    "wait": "🔵 Chờ tạo nền",
     "watch": "🟡 Theo dõi",
     "expensive": "🟠 Đã đắt",
-    "skip": "⚫ Bỏ qua, chưa đủ rẻ và xu hướng gãy",
     "failed": "🔴 Bỏ qua, trượt tiêu chí",
     "no_data": "⚪ Chưa đủ dữ liệu",
 }
@@ -108,10 +106,15 @@ def describe(views: dict[str, Row]) -> str:
             details = "trượt " + ", ".join(FILTERS[name] for name in evidence["failed"])
         case _:
             details = f"chưa định giá được. {_trend(views['technical'])}"
-    warnings = ", ".join(FILTERS[name] for name in evidence.get("warnings", []))
+    names = [FILTERS[name] for name in evidence.get("warnings", [])]
+    if signal["verdict"] == "act" and views["technical"]["verdict"] == "negative":
+        names.append("giá đang trong xu hướng giảm")
+    warnings = ", ".join(names)
     warned = f". ⚠️ {warnings}" if warnings else ""
     previous = json.loads(signal["evidence"])["previous"]
-    moved = f" (trước: {_name(previous)})" if previous and previous != signal["verdict"] else ""
+    # A state from before a rule change may no longer have a name.
+    known = previous in STATES and previous != signal["verdict"]
+    moved = f" (trước: {_name(previous)})" if known else ""
     return f"• {view['symbol']} {_thousands(evidence['price'])}{moved}: {details}{warned}"
 
 
