@@ -11,11 +11,18 @@ from invest.store import Row
 CONFIG_FILE = Path.home() / ".config" / "invest" / "telegram.env"
 TOKEN, CHAT = "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
 
-TREND = {
-    "positive": "🟢 Xu hướng ổn",
-    "negative": "🔴 Xu hướng gãy",
-    "neutral": "🟡 Trung tính",
-    "no_data": "⚪ Chưa đủ dữ liệu",
+MAX_LENGTH = 4000  # Telegram refuses messages over 4096 characters
+
+FILTERS = {
+    "roe": "ROE",
+    "bad_debt": "nợ xấu",
+    "bad_debt_coverage": "bao phủ nợ xấu",
+    "interest_margin": "NIM",
+    "accrued_interest": "lãi dự thu",
+    "return_on_capital": "ROIC",
+    "net_debt": "nợ vay",
+    "interest_cover": "trả lãi vay",
+    "cash_conversion": "dòng tiền",
 }
 
 
@@ -44,6 +51,10 @@ class Telegram:
         return cls(token, chat)
 
     def send(self, text: str) -> None:
+        for part in split(text):
+            self._send(part)
+
+    def _send(self, text: str) -> None:
         # The URL holds the token and httpx puts URLs in its errors, so none may escape.
         url = f"https://api.telegram.org/bot{self._token}/sendMessage"
         try:
@@ -54,17 +65,52 @@ class Telegram:
             raise NotifyError(f"Telegram: {_refusal(response)}")
 
 
-def describe(view: Row) -> str:
-    """One line, such as: FPT: 🟢 Xu hướng ổn. Giá 1.000, MA200 900 (+11,1%)"""
+def split(text: str) -> list[str]:
+    """Whole lines, in parts that Telegram accepts."""
+    parts = [""]
+    for line in text.splitlines():
+        if len(parts[-1]) + len(line) + 1 > MAX_LENGTH:
+            parts.append("")
+        parts[-1] += line + "\n"
+    return [part.rstrip("\n") for part in parts]
+
+
+def describe(views: dict[str, Row]) -> str:
+    """One line for one stock, from its value and technical views."""
+    view = views["value"]
     evidence = json.loads(view["evidence"])
-    line = f"{view['symbol']}: {TREND[view['verdict']]}"
+    start = f"{view['symbol']} {_thousands(evidence['price'])}"
+    trend = _trend(views["technical"])
+    warnings = ", ".join(FILTERS[name] for name in evidence.get("warnings", []))
+    warned = f". ⚠️ {warnings}" if warnings else ""
+    match view["verdict"]:
+        case "positive":
+            return f"🟢 {start}: tốt và rẻ, {_value(evidence)}. {trend}{warned}"
+        case "neutral":
+            return f"🟡 {start}: tốt, chưa đủ rẻ, {_value(evidence)}. {trend}{warned}"
+        case "negative":
+            failed = ", ".join(FILTERS[name] for name in evidence["failed"])
+            return f"🔴 {start}: trượt {failed}{warned}"
+        case _:
+            return f"⚪ {start}: chưa định giá được. {trend}"
+
+
+def _value(evidence: dict) -> str:
+    low, base, high = (_thousands(evidence[f"value_{name}"]) for name in ("low", "base", "high"))
+    margin = evidence["margin"]
+    if margin is None:
+        return "giá trị không dương"
+    side = "rẻ" if margin >= 0 else "đắt"
+    return f"giá trị {base} ({low}–{high}), {side} hơn {abs(margin):.0%}"
+
+
+def _trend(view: Row) -> str:
+    evidence = json.loads(view["evidence"])
     if "average" not in evidence:
-        return line
-    distance = f"{evidence['distance'] * 100:+.1f}".replace(".", ",")
-    return (
-        f"{line}. Giá {_thousands(evidence['adj_close'])}, "
-        f"MA{evidence['average_days']} {_thousands(evidence['average'])} ({distance}%)"
-    )
+        return "Chưa đủ giá để xét xu hướng"
+    name = "Xu hướng ổn" if view["verdict"] == "positive" else "Xu hướng gãy"
+    distance = f"{evidence['distance'] * 100:+.0f}%"
+    return f"{name}, {distance} so với MA{evidence['average_days']}"
 
 
 def _refusal(response: httpx.Response) -> str:

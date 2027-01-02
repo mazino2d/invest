@@ -1,4 +1,4 @@
-"""What every module shares: assets, rules, the market clock and the table layouts."""
+"""What every module shares: rules, the market clock and the table layouts."""
 
 import tomllib
 from dataclasses import dataclass
@@ -31,6 +31,35 @@ PRICES = pa.schema(
     ]
 )
 
+# One figure of a financial report. A figure that changes gets a new row, so that it stays
+# known what the reports said at any time.
+STATEMENTS = pa.schema(
+    [
+        ("symbol", pa.string()),
+        ("form", pa.string()),  # bank, company or other: each reports different lines
+        ("period", pa.string()),  # annual or quarter
+        ("period_end", pa.date32()),
+        ("statement", pa.string()),  # balance, income or cash_flow
+        ("item", pa.int64()),  # the source's code of the line
+        ("value", pa.float64()),  # VND
+        ("entered_on", pa.date32()),  # when the source entered it: near publication
+        ("seen_at", pa.timestamp("us", tz="UTC")),  # when this project first saw it
+        ("source", pa.string()),
+    ]
+)
+
+# Ratios worked out by the source, kept where the reports alone do not give them.
+RATIOS = pa.schema(
+    [
+        ("symbol", pa.string()),
+        ("ratio", pa.string()),
+        ("date", pa.date32()),
+        ("value", pa.float64()),
+        ("source", pa.string()),
+        ("fetched_at", pa.timestamp("us", tz="UTC")),
+    ]
+)
+
 # One opinion about one asset. Every kind of analysis (a "lens") writes this same table.
 VIEWS = pa.schema(
     [
@@ -51,13 +80,6 @@ class DataError(Exception):
 
 
 @dataclass(frozen=True)
-class Asset:
-    symbol: str
-    kind: str
-    currency: str
-
-
-@dataclass(frozen=True)
 class TechnicalRule:
     version: int
     average_days: int
@@ -66,16 +88,58 @@ class TechnicalRule:
 
 
 @dataclass(frozen=True)
+class Filters:
+    roe: float
+    roe_years: int
+    bad_debt: float
+    bad_debt_coverage: float
+    margin_kept: float
+    accrued_interest_excess: float
+    net_debt_to_ebitda: float
+    interest_cover: float
+    cash_conversion: float
+
+
+@dataclass(frozen=True)
+class Scenario:
+    cost_of_equity: float
+    cost_of_capital: float
+    growth_cap: float
+    terminal_growth: float
+    terminal_roe_spread: float
+
+
+@dataclass(frozen=True)
+class ValueRule:
+    version: int
+    margin_of_safety: float
+    tax_rate: float
+    forecast_years: int
+    bank_retention: float
+    filters: Filters
+    low: Scenario
+    base: Scenario
+    high: Scenario
+
+
+@dataclass(frozen=True)
 class Config:
-    assets: tuple[Asset, ...]
+    index: str
+    index_size: int
     technical: TechnicalRule
+    value: ValueRule
 
 
 def load_config() -> Config:
     raw = tomllib.loads(files("invest").joinpath("config.toml").read_text())
+    value = raw["value"]
+    filters = Filters(**value.pop("filters"))
+    scenarios = {name: Scenario(**rates) for name, rates in value.pop("scenarios").items()}
     return Config(
-        assets=tuple(Asset(**asset) for asset in raw["assets"]),
+        index=raw["index"],
+        index_size=raw["index_size"],
         technical=TechnicalRule(**raw["technical"]),
+        value=ValueRule(filters=filters, **scenarios, **value),
     )
 
 

@@ -1,6 +1,9 @@
 """The private data, as files in one directory. The workflow mirrors it to a bucket.
 
 prices/<symbol>.parquet         full daily history, replaced on every run
+statements/<symbol>.parquet     every version of every reported figure
+ratios/<symbol>.parquet         ratios from the source, replaced when refreshed
+index.json                      members of the index, one entry per change
 views/<lens>/<date>.parquet     what each lens said on each day, one row per asset
 notified.json                   the last verdict sent to Telegram: {"<lens>/<symbol>": ...}
 """
@@ -14,7 +17,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from invest.core import PRICES, VIEWS, DataError
+from invest.core import PRICES, RATIOS, STATEMENTS, VIEWS, DataError
 
 Row = dict[str, Any]
 
@@ -24,10 +27,30 @@ class Store:
         self.root = root
 
     def prices(self, symbol: str) -> list[Row]:
-        return _read(self._prices_path(symbol))
+        return _read(self._path("prices", symbol))
 
     def save_prices(self, symbol: str, rows: list[Row]) -> None:
-        _write(self._prices_path(symbol), rows, PRICES)
+        _write(self._path("prices", symbol), rows, PRICES)
+
+    def statements(self, symbol: str) -> list[Row]:
+        return _read(self._path("statements", symbol))
+
+    def save_statements(self, symbol: str, rows: list[Row]) -> None:
+        _write(self._path("statements", symbol), rows, STATEMENTS)
+
+    def ratios(self, symbol: str) -> list[Row]:
+        return _read(self._path("ratios", symbol))
+
+    def save_ratios(self, symbol: str, rows: list[Row]) -> None:
+        _write(self._path("ratios", symbol), rows, RATIOS)
+
+    def members(self) -> list[str]:
+        history = self._json("index.json", [])
+        return history[-1]["members"] if history else []
+
+    def save_members(self, day: date, members: list[str]) -> None:
+        history = self._json("index.json", [])
+        self._save_json("index.json", [*history, {"from": str(day), "members": members}])
 
     def views(self, lens: str, day: date) -> list[Row]:
         return _read(self._views_path(lens, day))
@@ -40,15 +63,21 @@ class Store:
             _write(path, [*rows, view], VIEWS)
 
     def notified(self) -> dict[str, str]:
-        path = self.root / "notified.json"
-        return json.loads(path.read_text()) if path.exists() else {}
+        return self._json("notified.json", {})
 
     def save_notified(self, verdicts: dict[str, str]) -> None:
-        text = json.dumps(verdicts, indent=1, sort_keys=True)
-        _replace(self.root / "notified.json", lambda path: path.write_text(text))
+        self._save_json("notified.json", verdicts)
 
-    def _prices_path(self, symbol: str) -> Path:
-        return self.root / "prices" / f"{symbol}.parquet"
+    def _json(self, name: str, default: Any) -> Any:
+        path = self.root / name
+        return json.loads(path.read_text()) if path.exists() else default
+
+    def _save_json(self, name: str, content: Any) -> None:
+        text = json.dumps(content, indent=1, sort_keys=True)
+        _replace(self.root / name, lambda path: path.write_text(text))
+
+    def _path(self, table: str, symbol: str) -> Path:
+        return self.root / table / f"{symbol}.parquet"
 
     def _views_path(self, lens: str, day: date) -> Path:
         return self.root / "views" / lens / f"{day}.parquet"

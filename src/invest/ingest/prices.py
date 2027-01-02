@@ -3,30 +3,31 @@
 from datetime import date, datetime
 from itertools import pairwise
 
-from invest.core import Asset, DataError, last_final_day
+from invest.core import DataError, last_final_day
 from invest.ingest.vndirect import VndirectClient
 from invest.store import Row
 
 HISTORY_FROM = date(2017, 1, 1)  # VNDIRECT's first bars
-# HOSE limits a day's move to 7%. A bigger move in adjusted prices is a missed split.
-MAX_DAILY_MOVE = 0.10
+# Each exchange limits a day's move: HOSE 7%, HNX 10%, UPCOM 15%. A move well beyond the
+# widest limit is a split the source did not adjust for.
+MAX_DAILY_MOVE = 0.20
 VND = 1000  # VNDIRECT quotes in thousands
 
 
-def fetch(client: VndirectClient, asset: Asset, now: datetime) -> list[Row]:
+def fetch(client: VndirectClient, symbol: str, now: datetime) -> list[Row]:
     """The full history, every time: one dividend changes all earlier adjusted prices."""
     final = last_final_day(now)
     rows = []
-    for bar in client.prices(asset.symbol, HISTORY_FROM):
+    for bar in client.prices(symbol, HISTORY_FROM):
         day = date.fromisoformat(bar["date"])
         if day > final:
             continue  # still trading
         try:
             rows.append(
                 {
-                    "symbol": asset.symbol,
-                    "kind": asset.kind,
-                    "currency": asset.currency,
+                    "symbol": symbol,
+                    "kind": "stock",
+                    "currency": "VND",
                     "date": day,
                     "close": bar["close"] * VND,
                     "adj_open": bar["adOpen"] * VND,

@@ -3,8 +3,8 @@
 Investment analysis as code, starting with the Vietnamese VN30 stocks. Value decides what
 to look at, technicals decide when.
 
-Status: follows the trend of three stocks (VCB, FPT, HPG) every trading day. Valuation
-comes next.
+Status: values the VN30 stocks and follows their trends every trading day. Combining both
+into one signal, and testing it on the past, comes next.
 
 ## This repo is public, the data is not
 
@@ -32,7 +32,7 @@ python3.12 -m venv .venv
 
 | Command | What it does |
 | --- | --- |
-| `invest daily` | Update prices and trends, and send a Telegram message when a trend changed or data failed |
+| `invest daily` | Update the data and the views, and send a Telegram message when something changed or data failed |
 | `invest daily --weekly` | The same, but report every stock |
 | `invest daily --print` | Print the messages instead of sending them. Refused in CI, where logs are public |
 | `invest probe` | Check that the source has the prices and reports the analysis needs |
@@ -47,12 +47,19 @@ To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT
 ## How it works
 
 ```text
-ingest → store → technical → daily → Telegram
+ingest → store → value, technical → daily → Telegram
 ```
 
-- **Rules** live in `src/invest/config.toml`: the stocks to follow and every threshold.
+- **Rules** live in `src/invest/config.toml`: every threshold, rate and scenario.
+- **Stocks** are the members of VN30, read from the source on every run.
+- **Value:** a stock must pass every quality filter before its price matters. Fast-growing
+  accrued interest at a bank is shown as a warning only. Banks are then
+  valued by residual income and companies by discounted cash flow, in three scenarios.
+  Brokers and insurers are not valued yet. Results are estimates, not advice.
 - **Trend:** the price against its 200-day average. It changes on a close more than 2% beyond
   the average, or after five closes in a row on the other side.
+- **Reports** are refreshed once a week. A figure that changes is stored as a new version.
+- **Messages** report a new value verdict, and a new trend only for stocks that pass the filters.
 - **Views:** every kind of analysis writes the same table (`VIEWS` in `src/invest/core.py`):
   a verdict, the reason and the figures behind it. A stored view is never changed.
 - **Bad data** is never used: the stored prices and the last trend stay, and a message says so.
