@@ -1,0 +1,63 @@
+name: Daily
+
+# Logs are public: `invest` prints symbols, dates and errors only. Never upload the data
+# directory as an artifact or add --print.
+on:
+  schedule:
+    - cron: "37 11 * * 1-5" # 18:37 in Vietnam, after the market closes
+    - cron: "7 1 * * 6" # 08:07 on Saturday: the weekly summary
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: Send the weekly summary
+        type: boolean
+        default: false
+
+concurrency: daily
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  daily:
+    # Set by everything-as-code once the bucket exists.
+    if: github.ref == 'refs/heads/main' && vars.DATA_BUCKET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: prd
+    env:
+      BUCKET: gs://${{ vars.DATA_BUCKET }}
+      DATA: ${{ github.workspace }}/../invest-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Download data
+        id: download
+        run: |
+          mkdir -p "$DATA"
+          gcloud storage rsync "$BUCKET" "$DATA" --recursive --checksums-only --no-user-output-enabled
+      - name: Run
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WEEKLY: ${{ inputs.weekly || github.event.schedule == '7 1 * * 6' }}
+        run: |
+          args=()
+          if [[ "$WEEKLY" == true ]]; then args+=(--weekly); fi
+          invest daily --data "$DATA" "${args[@]}"
+      # Also after a failed run: prices that were fine are saved, and so is what was sent.
+      - name: Upload data
+        if: always() && steps.download.outcome == 'success'
+        run: gcloud storage rsync "$DATA" "$BUCKET" --recursive --checksums-only --no-user-output-enabled
