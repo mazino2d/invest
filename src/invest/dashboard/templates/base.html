@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0e12" media="(prefers-color-scheme: dark)">
+<title>{% block title %}{% endblock %} · invest</title>
+<link rel="stylesheet" href="{{ root }}style.css">
+<script src="{{ root }}chart.js" defer></script>
+</head>
+{% macro badge(state) %}<span class="badge {{ state or 'none' }}">{{ names.get(state, "Chưa có nhận định") }}</span>{% endmacro %}
+{% macro moved(share) %}{% if share is not none %}<span class="{{ 'up' if share > 0 else 'down' if share < 0 else 'quiet' }}">{{ share | change }}</span>{% endif %}{% endmacro %}
+{% macro scale(s, limit) %}
+<svg class="scale" viewBox="0 0 360 28" aria-hidden="true">
+  <rect class="track" x="0" y="11" width="360" height="6" rx="3"/>
+  <rect class="range" x="{{ s.low }}" y="11" width="{{ [s.high - s.low, 1] | max | round(1) }}" height="6" rx="3"/>
+  {% if limit %}<line class="limit" x1="{{ s.buy_below }}" x2="{{ s.buy_below }}" y1="4" y2="24"/>{% endif %}
+  <line class="base" x1="{{ s.base }}" x2="{{ s.base }}" y1="6" y2="22"/>
+  <circle class="now" cx="{{ s.price }}" cy="14" r="7"/>
+</svg>
+{% endmacro %}
+<body>
+<header>
+  <a class="brand" href="{{ root }}index.html">invest</a>
+  <nav>
+    <a href="{{ root }}index.html"{% if here == "index" %} aria-current="page"{% endif %}>Tổng quan</a>
+    <a href="{{ root }}data.html"{% if here == "data" %} aria-current="page"{% endif %}>Dữ liệu</a>
+  </nav>
+</header>
+<main>
+{% if problems %}
+<p class="alert">Lần chạy gần nhất có {{ problems | length }} lỗi. <a href="{{ root }}data.html">Xem chi tiết</a></p>
+{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{% set here = "data" %}
+{% extends "base.html" %}
+{% block title %}Dữ liệu{% endblock %}
+{% block content %}
+<div class="title"><h1>Dữ liệu</h1><p class="quiet">Giá ngày {{ newest | day }}</p></div>
+<section class="card">
+  <div class="pair"><h2>Lần chạy gần nhất</h2>
+  {% if run_at %}<span class="badge {{ 'failed' if problems else 'act' }}">{{ problems | length ~ " lỗi" if problems else "Không có lỗi" }}</span>{% endif %}</div>
+  <p>{{ run_at.strftime("%H:%M, %d/%m/%Y") if run_at else "Chưa ghi lần chạy nào." }}</p>
+  {% if problems %}<ul>{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+</section>
+<section class="card">
+  <h2>Từng mã</h2>
+  <table>
+    <tr><th>Mã</th><th>Giá đến</th><th>Báo cáo</th><th>Ngày tải</th></tr>
+    {% for stock in stocks %}
+    {% set late = stock.price_day != newest %}
+    {% set old = stock.report and (newest - stock.report).days > max_report_age %}
+    <tr>
+      <td><a href="stocks/{{ stock.symbol }}.html"><b>{{ stock.symbol }}</b></a></td>
+      <td{% if late %} class="late"{% endif %}>{{ "⚠ " if late }}{{ stock.price_day | day }}</td>
+      <td{% if old %} class="late"{% endif %}>{{ "⚠ " if old }}{{ stock.report | quarter }}</td>
+      <td class="quiet">{{ stock.fetched | day }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="quiet">⚠ là giá cũ hơn các mã khác, hoặc báo cáo đã quá {{ max_report_age }} ngày. Mã chưa có cách định giá thì không tải báo cáo quý.</p>
+</section>
+{% endblock %}

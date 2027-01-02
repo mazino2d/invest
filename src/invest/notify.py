@@ -101,21 +101,27 @@ def describe(views: dict[str, Row]) -> str:
     evidence = json.loads(view["evidence"])
     match view["verdict"]:
         case "positive" | "neutral":
-            details = f"{_value(evidence)}. {_trend(views['technical'])}"
+            details = f"{_value(evidence)}. {trend(views['technical'])}"
         case "negative":
             details = "trượt " + ", ".join(FILTERS[name] for name in evidence["failed"])
         case _:
-            details = f"chưa định giá được. {_trend(views['technical'])}"
-    names = [FILTERS[name] for name in evidence.get("warnings", [])]
-    if signal["verdict"] == "act" and views["technical"]["verdict"] == "negative":
-        names.append("giá đang trong xu hướng giảm")
-    warnings = ", ".join(names)
-    warned = f". ⚠️ {warnings}" if warnings else ""
+            details = f"chưa định giá được. {trend(views['technical'])}"
+    names = ", ".join(warnings(views))
+    warned = f". ⚠️ {names}" if names else ""
     previous = json.loads(signal["evidence"])["previous"]
     # A state from before a rule change may no longer have a name.
     known = previous in STATES and previous != signal["verdict"]
     moved = f" (trước: {_name(previous)})" if known else ""
-    return f"• {view['symbol']} {_thousands(evidence['price'])}{moved}: {details}{warned}"
+    return f"• {view['symbol']} {thousands(evidence['price'])}{moved}: {details}{warned}"
+
+
+def warnings(views: dict[str, Row]) -> list[str]:
+    """What to look at first, although it does not change the state."""
+    evidence = json.loads(views["value"]["evidence"])
+    names = [FILTERS[name] for name in evidence.get("warnings", [])]
+    if views["signal"]["verdict"] == "act" and views["technical"]["verdict"] == "negative":
+        names.append("giá đang trong xu hướng giảm")
+    return names
 
 
 def _name(state: str) -> str:
@@ -131,7 +137,7 @@ def _dearness(views: dict[str, Row]) -> tuple[float, str]:
 
 
 def _value(evidence: dict) -> str:
-    low, base, high = (_thousands(evidence[f"value_{name}"]) for name in ("low", "base", "high"))
+    low, base, high = (thousands(evidence[f"value_{name}"]) for name in ("low", "base", "high"))
     margin = evidence["margin"]
     if margin is None:
         return "giá trị không dương"
@@ -139,7 +145,7 @@ def _value(evidence: dict) -> str:
     return f"giá trị {base} ({low}–{high}), {side} hơn {abs(margin):.0%}"
 
 
-def _trend(view: Row) -> str:
+def trend(view: Row) -> str:
     evidence = json.loads(view["evidence"])
     if "average" not in evidence:
         return "Chưa đủ giá để xét xu hướng"
@@ -156,7 +162,7 @@ def _refusal(response: httpx.Response) -> str:
         return f"HTTP {response.status_code}"
 
 
-def _thousands(value: float) -> str:
+def thousands(value: float) -> str:
     return f"{value:,.0f}".replace(",", ".")
 
 

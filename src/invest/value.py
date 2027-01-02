@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from itertools import pairwise
 from statistics import mean, median
 
 from invest.core import Scenario, ValueRule, Verdict
@@ -138,6 +139,34 @@ def view(
         "rule_version": rule.version,
         "created_at": now,
     }
+
+
+def yearly(statements: list[Row]) -> list[dict]:
+    """Sales, profit and return on equity of the last years, newest first, for the reader.
+
+    A figure that is not known is None. Banks report no sales.
+    """
+    if not statements or statements[0]["form"] not in ("bank", "company"):
+        return []
+    reports = Reports(statements)
+
+    def known(figure: Callable[[], float]) -> float | None:
+        try:
+            return figure()
+        except MissingError:
+            return None
+
+    return [
+        {
+            "year": end.year,
+            "sales": known(lambda end=end: reports.get("annual", end, "income", SALES)),
+            "profit": known(
+                lambda end=end: reports.get("annual", end, "income", EQUITY_HOLDERS_PROFIT)
+            ),
+            "roe": known(lambda before=before, end=end: _roe(reports, before, end)),
+        }
+        for before, end in reversed(list(pairwise(reports.years))[-YEARS:])
+    ]
 
 
 def _bank(reports: Reports, ratios: list[Row], rule: ValueRule) -> tuple[list[Filter], list]:
@@ -302,10 +331,14 @@ def _return_on_capital(reports: Reports, end: date, tax_rate: float) -> float:
 
 def _yearly_roe(reports: Reports) -> list[float]:
     return [
-        reports.get("annual", end, "income", EQUITY_HOLDERS_PROFIT)
-        / mean((reports.owners_equity("annual", before), reports.owners_equity("annual", end)))
+        _roe(reports, before, end)
         for before, end in zip(reports.years[-YEARS - 1 : -1], reports.years[-YEARS:], strict=True)
     ]
+
+
+def _roe(reports: Reports, before: date, end: date) -> float:
+    equity = mean((reports.owners_equity("annual", before), reports.owners_equity("annual", end)))
+    return reports.get("annual", end, "income", EQUITY_HOLDERS_PROFIT) / equity
 
 
 def _recent_roe(reports: Reports) -> float:

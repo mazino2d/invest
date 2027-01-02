@@ -70,6 +70,7 @@ def run(
         for view in views[symbol].values():
             store.save_view(view)
 
+    store.save_run(now, result.problems)
     for text, sent in _messages(result, views, notified, now, weekly):
         send(text)
         # Only after sending: a failed message is tried again on the next run.

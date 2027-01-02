@@ -6,11 +6,12 @@ ratios/<symbol>.parquet         ratios from the source, replaced when refreshed
 index.json                      members of the index, one entry per change
 views/<lens>/<date>.parquet     what each lens said on each day, one row per asset
 notified.json                   the last state sent to Telegram: {"<lens>/<symbol>": ...}
+run.json                        when the last run was, and what went wrong in it
 """
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,11 @@ class Store:
     def views(self, lens: str, day: date) -> list[Row]:
         return _read(self._views_path(lens, day))
 
+    def view_days(self, lens: str) -> list[date]:
+        """Every day with a view, oldest first."""
+        paths = (self.root / "views" / lens).glob("[0-9]*.parquet")
+        return sorted(date.fromisoformat(path.stem) for path in paths)
+
     def save_view(self, view: Row) -> None:
         """Keep the first view of a day: it is what was known, and maybe sent, at the time."""
         path = self._views_path(view["lens"], view["date"])
@@ -67,6 +73,12 @@ class Store:
 
     def save_notified(self, verdicts: dict[str, str]) -> None:
         self._save_json("notified.json", verdicts)
+
+    def last_run(self) -> dict[str, Any]:
+        return self._json("run.json", {})
+
+    def save_run(self, at: datetime, problems: list[str]) -> None:
+        self._save_json("run.json", {"at": at.isoformat(), "problems": problems})
 
     def _json(self, name: str, default: Any) -> Any:
         path = self.root / name

@@ -1,0 +1,140 @@
+{% set here = "stock" %}
+{% extends "base.html" %}
+{% block title %}{{ stock.symbol }}{% endblock %}
+{% block content %}
+{% set f = stock.figures if stock.state else none %}
+{% set good = stock.state in ("act", "watch", "expensive") %}
+<section class="hero card {{ stock.state or 'none' }}">
+  <div class="pair"><h1>{{ stock.symbol }}</h1>{{ badge(stock.state) }}</div>
+  <p class="big">{{ stock.price | price }} <span class="moved">{{ moved(stock.moved) }}</span></p>
+  <p>{{ stock.reason if stock.state else "Chưa có nhận định theo quy tắc hiện tại." }}</p>
+  {% if stock.warnings %}<p class="note">Cảnh báo: {{ stock.warnings | join(", ") }}</p>{% endif %}
+  <p class="quiet">Giá ngày {{ stock.price_day | day }}{% if stock.state %} · trạng thái từ {{ stock.since | day }}{% endif %}</p>
+</section>
+{% if stock.price_day != newest %}
+<p class="alert">Số liệu của mã này dừng ở ngày {{ stock.price_day | day }}.</p>
+{% endif %}
+
+<div class="columns">
+<div>
+{% if f and stock.valued %}
+<section class="card">
+  <h2>Giá so với giá trị</h2>
+  {% if stock.state == "failed" %}<p class="quiet">Chỉ để tham khảo, vì mã trượt tiêu chí.</p>{% endif %}
+  {% if stock.scale %}{{ scale(stock.scale, good) }}
+  <p class="legend">{% include "legend.html" %}</p>{% endif %}
+  <dl class="three">
+    <div><dt>Thận trọng</dt><dd>{{ f.value_low | price }}</dd></div>
+    <div><dt>Cơ sở</dt><dd>{{ f.value_base | price }}</dd></div>
+    <div><dt>Lạc quan</dt><dd>{{ f.value_high | price }}</dd></div>
+  </dl>
+  <dl class="lines">
+    {% if good %}<div><dt>Xem kỹ khi dưới</dt><dd>{{ stock.buy_below | price }}</dd></div>{% endif %}
+    <div><dt>P/B</dt><dd>{{ f.price_to_book | decimal(2) }}</dd></div>
+    {% if f.price_to_book_median is not none %}<div><dt>P/B trung vị 5 năm</dt><dd>{{ f.price_to_book_median | decimal(2) }}</dd></div>{% endif %}
+  </dl>
+  <p class="quiet">Tính từ báo cáo {{ stock.report | quarter }}.</p>
+</section>
+
+<section class="card">
+  <h2>Tiêu chí</h2>
+  <ul class="checks">
+  {% for check in stock.checks %}
+    <li>
+      <span class="mark {{ check.outcome }}" role="img" aria-label="{{ outcomes[check.outcome][1] }}">{{ outcomes[check.outcome][0] }}</span>
+      <span>{{ check.title }}<small>{{ outcomes[check.outcome][1] }}, cần {{ check.limit }}</small></span>
+      <b>{{ check.figure }}</b>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+</div>
+
+<div>
+{% if stock.charts %}
+<section class="card prices">
+  <h2>Biểu đồ giá</h2>
+  {% for chart in stock.charts %}
+  <input type="radio" name="span" id="span{{ loop.index }}"{% if loop.first %} checked{% endif %}>
+  {% endfor %}
+  <div class="tabs">{% for chart in stock.charts %}<label for="span{{ loop.index }}">{{ chart.title }}</label>{% endfor %}</div>
+  {% for chart in stock.charts %}
+  <figure>
+    <p class="readout"><b>{{ chart.last[1] }}</b> <span class="quiet">{{ chart.last[0] }} · MA{{ chart.average_days }} {{ chart.last[2] }}</span></p>
+    <svg class="chart" viewBox="0 0 360 200" tabindex="0" role="img" aria-label="Giá {{ chart.title }}: thấp nhất {{ chart.low | price }}, cao nhất {{ chart.high | price }}" data-points="{{ chart.readout }}" data-average="MA{{ chart.average_days }}">
+      <defs><linearGradient id="fade{{ loop.index }}" x2="0" y2="1"><stop class="fade-top" offset="0"/><stop class="fade-end" offset="1"/></linearGradient></defs>
+      {% for y, label in chart.rows %}
+      <line class="grid" x1="54" x2="352" y1="{{ y }}" y2="{{ y }}"/><text x="48" y="{{ y + 3.5 }}" text-anchor="end">{{ label }}</text>
+      {% endfor %}
+      {% for x, label in chart.columns %}<text x="{{ x }}" y="195" text-anchor="middle">{{ label }}</text>{% endfor %}
+      <polygon fill="url(#fade{{ loop.index }})" points="{{ chart.area }}"/>
+      <polyline class="average-line" points="{{ chart.average }}"/>
+      <polyline class="price-line" points="{{ chart.price }}"/>
+      <line class="cross" y1="10" y2="178" visibility="hidden"/>
+      <circle class="dot" cx="{{ chart.end[0] }}" cy="{{ chart.end[1] }}" r="4.5"/>
+    </svg>
+    <p class="legend">
+      <span><svg class="key" viewBox="0 0 16 16"><line class="price-line" x1="1" x2="15" y1="8" y2="8"/></svg>Giá</span>
+      <span><svg class="key" viewBox="0 0 16 16"><line class="average-line" x1="1" x2="15" y1="8" y2="8"/></svg>MA{{ chart.average_days }}</span>
+      <span>Thấp {{ chart.low | price }}</span><span>Cao {{ chart.high | price }}</span>
+    </p>
+  </figure>
+  {% endfor %}
+  <p class="quiet">{% if stock.state %}{{ stock.trend }}. {% endif %}Chỉ để tham khảo, không ảnh hưởng trạng thái. Giá đã điều chỉnh cổ tức và chia tách.</p>
+</section>
+{% endif %}
+
+{% if stock.years %}
+<section class="card">
+  <h2>5 năm gần nhất</h2>
+  {% set sells = stock.years | selectattr("sales") | list %}
+  {% set most = stock.years | map(attribute="profit") | reject("none") | max | default(0) %}
+  <table>
+    <tr><th>Năm</th><th></th><th>Lợi nhuận</th>{% if sells %}<th>Doanh thu</th>{% endif %}<th>ROE</th></tr>
+    {% for year in stock.years %}
+    <tr><td>{{ year.year }}</td>
+      <td class="bar"><svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">{% if most > 0 and year.profit %}<rect class="profit" width="{{ ([year.profit, 0] | max / most * 100) | round(1) }}" height="10"/>{% endif %}</svg></td>
+      <td>{{ year.profit | billions }}</td>{% if sells %}<td>{{ year.sales | billions }}</td>{% endif %}<td>{{ year.roe | percent }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="quiet">Tỷ đồng. Lợi nhuận là phần của cổ đông công ty mẹ.</p>
+</section>
+{% endif %}
+
+{% if stock.quarters %}
+<section class="card">
+  <h2>Chất lượng ngân hàng</h2>
+  {% set last = stock.quarters[0] %}
+  <dl class="three">
+  {% for name, title, digits in (("bad_debt", "Nợ xấu", 2), ("bad_debt_coverage", "Bao phủ", 0), ("interest_margin", "NIM", 2)) %}
+    <div><dt>{{ title }}</dt><dd>{{ last[name] | percent(digits) }}</dd>
+    {% set spark = stock.sparks[name] %}
+    {% if spark %}<svg class="spark" viewBox="0 0 100 32" aria-hidden="true"><polyline class="price-line" points="{{ spark.line }}"/><circle class="dot" cx="{{ spark.end[0] }}" cy="{{ spark.end[1] }}" r="3.5"/></svg>{% endif %}</div>
+  {% endfor %}
+  </dl>
+  <details>
+    <summary class="quiet">{{ stock.quarters | length }} quý gần nhất</summary>
+    <table>
+      <tr><th>Quý</th><th>Nợ xấu</th><th>Bao phủ</th><th>NIM</th></tr>
+      {% for row in stock.quarters %}
+      <tr><td>{{ row.end | quarter }}</td><td>{{ row.bad_debt | percent(2) }}</td><td>{{ row.bad_debt_coverage | percent(0) }}</td><td>{{ row.interest_margin | percent(2) }}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+</section>
+{% endif %}
+
+{% if stock.changes %}
+<section class="card">
+  <h2>Lịch sử trạng thái</h2>
+  <ol class="history">
+    {% for change in stock.changes %}
+    <li class="pair"><span>{{ badge(change.state) }}<small>{{ change.day | day }}</small></span><b>{{ change.price | price }}</b></li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+</div>
+</div>
+{% endblock %}

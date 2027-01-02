@@ -1,0 +1,73 @@
+{% set here = "index" %}
+{% extends "base.html" %}
+{% block title %}Tổng quan{% endblock %}
+{% block content %}
+<div class="title"><h1>VN30</h1><p class="quiet">Giá ngày {{ newest | day }}</p></div>
+
+<section class="card">
+  <svg class="split" viewBox="0 0 {{ total * 10 }} 10" preserveAspectRatio="none" aria-hidden="true">
+  {% set ns = namespace(x=0) %}
+  {% for state, stocks in groups %}
+    <rect class="{{ state or 'none' }}" x="{{ ns.x }}" width="{{ stocks | length * 10 - (0 if loop.last else 1) }}" height="10"/>
+    {% set ns.x = ns.x + stocks | length * 10 %}
+  {% endfor %}
+  </svg>
+  <ul class="counts">
+  {% for state, stocks in groups %}
+    <li><a href="#{{ state or 'none' }}"><b>{{ stocks | length }}</b>{{ badge(state) }}</a></li>
+  {% endfor %}
+  </ul>
+</section>
+
+{% if changes %}
+<section>
+  <h2>Mới đổi trạng thái</h2>
+  <ul class="card rows">
+  {% for change in changes %}
+    <li><a href="stocks/{{ change.symbol }}.html">
+      <b>{{ change.symbol }}</b>
+      <span>{{ badge(change.before) }} <span class="quiet">→</span> {{ badge(change.state) }}</span>
+      <span class="quiet">{{ change.day.strftime("%d/%m") }}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% set good = true %}
+{% for state, stocks in groups %}
+{% if state in ("act", "watch", "expensive") %}
+<section id="{{ state }}">
+  <h2>{{ badge(state) }}</h2>
+  <div class="tiles">
+  {% for stock in stocks %}
+    <a class="card tile" href="stocks/{{ stock.symbol }}.html">
+      <span class="pair"><b class="symbol">{{ stock.symbol }}</b><b class="gap">{{ stock.figures.margin | gap }}</b></span>
+      <span class="pair"><span>{{ stock.price | price }} {{ moved(stock.moved) }}</span><span class="quiet">giá trị {{ stock.figures.value_base | price }}</span></span>
+      {% if stock.shared_scale %}{{ scale(stock.shared_scale, true) }}{% endif %}
+      {% if stock.warnings %}<span class="note">{{ stock.warnings | join(", ") }}</span>{% endif %}
+      {% if stock.price_day != newest %}<span class="note">giá {{ stock.price_day | day }}</span>{% endif %}
+    </a>
+  {% endfor %}
+  </div>
+  {% if loop.first %}
+  <p class="legend">{% include "legend.html" %}</p>
+  {% endif %}
+</section>
+{% else %}
+<details id="{{ state or 'none' }}" class="card">
+  <summary>{{ badge(state) }}<span class="quiet">{{ stocks | length }} mã</span></summary>
+  <ul class="rows">
+  {% for stock in stocks %}
+    <li><a href="stocks/{{ stock.symbol }}.html">
+      <b>{{ stock.symbol }}</b>
+      <span class="quiet">{{ stock.failed | join(", ") if state == "failed" else stock.reason if state else "" }}</span>
+      <span class="end">{{ stock.price | price }}{% if stock.price_day != newest %}<small>giá {{ stock.price_day | day }}</small>{% endif %}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% endfor %}
+<p class="quiet">Rẻ hay đắt là so với giá trị ở kịch bản cơ sở. Đây là ước tính, không phải lời khuyên mua bán.</p>
+{% endblock %}
