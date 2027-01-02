@@ -43,7 +43,7 @@ python3.12 -m venv .venv
 Data directories inside a git repo are refused. Commands exit with 1 when something failed.
 
 To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=` in
-`~/.config/invest/telegram.env`.
+`~/.config/invest/telegram.env`. Add `DASHBOARD_URL=` to link each stock to its page.
 
 ## How it works
 
@@ -65,7 +65,7 @@ ingest → store → value → signals → daily → Telegram
 - **State:** a stock that fails a filter is out. For the others, see the table below. A stock
   stays cheap, or expensive, until its price is 3% past the limit, so a price
   moving around a limit does not change the state every day.
-- **Messages** report the stocks whose state changed.
+- **Messages** report the stocks whose state changed, and link each one to its page.
 - **Views:** every kind of analysis writes the same table (`VIEWS` in `src/invest/core.py`):
   a verdict, the reason and the figures behind it. A stored view is never changed.
 - **Pages:** an overview, a page for each stock and the health of the data, in Vietnamese. They

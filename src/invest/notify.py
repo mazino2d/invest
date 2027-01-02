@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -10,6 +11,7 @@ from invest.store import Row
 
 CONFIG_FILE = Path.home() / ".config" / "invest" / "telegram.env"
 TOKEN, CHAT = "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"
+SITE = "DASHBOARD_URL"  # optional: without it, messages have no links
 
 MAX_LENGTH = 4000  # Telegram refuses messages over 4096 characters
 
@@ -45,9 +47,11 @@ class Telegram:
         token: str,
         chat: str,
         transport: httpx.BaseTransport | None = None,
+        site: str | None = None,
     ):
         self._token = token
         self._chat = chat
+        self._site = site
         self._http = httpx.Client(timeout=30, transport=transport)
 
     @classmethod
@@ -57,7 +61,7 @@ class Telegram:
         chat = os.environ.get(CHAT) or values.get(CHAT)
         if not token or not chat:
             raise NotifyError(f"set {TOKEN} and {CHAT}, in the environment or in {path}")
-        return cls(token, chat)
+        return cls(token, chat, site=os.environ.get(SITE) or values.get(SITE))
 
     def send(self, text: str) -> None:
         for part in split(text):
@@ -66,12 +70,39 @@ class Telegram:
     def _send(self, text: str) -> None:
         # The URL holds the token and httpx puts URLs in its errors, so none may escape.
         url = f"https://api.telegram.org/bot{self._token}/sendMessage"
+        message = {
+            "chat_id": self._chat,
+            "text": text,
+            "entities": links(text, self._site) if self._site else [],
+            "link_preview_options": {"is_disabled": True},
+        }
         try:
-            response = self._http.post(url, json={"chat_id": self._chat, "text": text})
+            response = self._http.post(url, json=message)
         except httpx.HTTPError as error:
             raise NotifyError(f"Telegram: {type(error).__name__}") from None
         if response.status_code != 200:
             raise NotifyError(f"Telegram: {_refusal(response)}")
+
+
+def links(text: str, site: str) -> list[dict]:
+    """Telegram's markup that opens a stock's page from its name in a `describe` line.
+
+    Sent beside the text, so the text needs no escaping.
+    """
+    return [
+        {
+            "type": "text_link",
+            "offset": _utf16_length(text[: name.start(1)]),
+            "length": _utf16_length(name[1]),
+            "url": f"{site.rstrip('/')}/stocks/{name[1]}",
+        }
+        for name in re.finditer(r"^• (\w+) ", text, re.MULTILINE)
+    ]
+
+
+def _utf16_length(text: str) -> int:
+    """Telegram counts in UTF-16 units, where most emoji take two."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 def split(text: str) -> list[str]:
