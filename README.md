@@ -11,32 +11,30 @@ Only code lives here. Market data, results and notes stay in private storage. Gi
 Actions logs are public too, so commands print counts and field names, never prices,
 figures or signals. Tests use made-up numbers.
 
+## Data source
+
+Prices, financial statements and bank ratios come from the public API behind VNDIRECT's
+web pages. It needs no account or key. It is also undocumented: it may change or close
+without notice, and no terms of use were found for it. Keep requests few and the data
+private.
+
 ## Setup
 
-Needs Python 3.12 and a [Finhay API key](https://invest.fhsc.com.vn/quan-ly-api). A key
-lasts 30 days. Only the API key is needed: do not store the API secret, which signs
-account and order requests.
+Needs Python 3.12.
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-
-mkdir -p ~/.config/invest
-echo 'FINHAY_API_KEY=your-key' > ~/.config/invest/finhay.env
-chmod 600 ~/.config/invest/finhay.env
 ```
-
-The `FINHAY_API_KEY` environment variable takes precedence over the file.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `invest ping` | Check that the API can be reached from this machine. No key needed |
 | `invest probe` | Check that VCB (a bank), FPT and HPG have the prices and reports the analysis needs |
-| `invest probe --save DIR` | Also save the raw responses to `DIR`, which must be outside the repo |
+| `invest probe --save DIR` | Also save the raw responses to `DIR`, which must be outside a git repo |
 
-`probe` exits with 1 when a required item is missing.
+`probe` exits with 1 when a check fails.
 
 ## Checks
 
