@@ -58,7 +58,6 @@ def run(
             }
             signal = signals.view(
                 lenses[value.LENS],
-                lenses[technical.LENS],
                 notified.get(f"{signals.LENS}/{symbol}"),
                 config.value.margin_of_safety,
                 config.signal,

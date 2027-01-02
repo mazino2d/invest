@@ -1,10 +1,9 @@
 # invest
 
 Investment analysis as code, starting with the Vietnamese VN30 stocks. Value decides what
-to look at, technicals decide when.
+to look at, the trend is shown for reference.
 
-Status: gives every VN30 stock one state each trading day, from its value and its trend.
-Testing the trend rule on the past comes next.
+Status: gives every VN30 stock one state each trading day, from its value, and shows its trend.
 
 ## This repo is public, the data is not
 
@@ -47,7 +46,7 @@ To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT
 ## How it works
 
 ```text
-ingest → store → value, technical → signals → daily → Telegram
+ingest → store → value → signals → daily → Telegram
 ```
 
 - **Rules** live in `src/invest/config.toml`: every threshold, rate and scenario.
@@ -57,7 +56,8 @@ ingest → store → value, technical → signals → daily → Telegram
   valued by residual income and companies by discounted cash flow, in three scenarios.
   Brokers and insurers are not valued yet. Results are estimates, not advice.
 - **Trend:** the price against its 200-day average. It changes on a close more than 2% beyond
-  the average, or after five closes in a row on the other side.
+  the average, or after five closes in a row on the other side. It is
+  shown in messages but does not change the state. A cheap stock in a downtrend gets a warning.
 - **Reports** are refreshed once a week. A figure that changes is stored as a new version.
 - **State:** a stock that fails a filter is out. For the others, see the table below. A stock
   stays cheap, or expensive, until its price is 3% past the limit, so a price
@@ -67,11 +67,11 @@ ingest → store → value, technical → signals → daily → Telegram
   a verdict, the reason and the figures behind it. A stored view is never changed.
 - **Bad data** is never used: the stored prices and the last trend stay, and a message says so.
 
-| Price of a good stock | Uptrend | Downtrend |
-| --- | --- | --- |
-| At least 30% below its value | `act`: look closely now | `wait` for the trend |
-| In between | `watch` for a better price | `skip` |
-| Above its value in the high scenario | `expensive` | `expensive` |
+| Price of a good stock | State |
+| --- | --- |
+| At least 30% below its value | `act`: look closely now |
+| In between | `watch` for a better price |
+| Above its value in the high scenario | `expensive` |
 
 `.github/workflows/daily.yml` runs after the market closes on weekdays and sends a summary
 on Saturday mornings. It copies the data from a private bucket and back.

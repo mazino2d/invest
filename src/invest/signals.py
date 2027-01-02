@@ -1,6 +1,7 @@
-"""One state for each stock, from its value and its trend.
+"""One state for each stock, from its value.
 
-Value decides first: a stock that fails a quality filter is out, whatever its price and trend.
+The trend does not count: on past prices, following it earned less than holding the same
+stocks. Messages still show it, because it says whether a cheap stock is still falling.
 """
 
 import json
@@ -13,27 +14,20 @@ from invest.store import Row
 LENS = "signal"
 
 # Most worth reading first.
-State = Literal["act", "wait", "watch", "expensive", "skip", "failed", "no_data"]
-CHEAP: tuple[State, ...] = ("act", "wait")
+State = Literal["act", "watch", "expensive", "failed", "no_data"]
 
 
 def view(
-    value: Row,
-    technical: Row,
-    previous: str | None,
-    margin_of_safety: float,
-    rule: SignalRule,
-    now: datetime,
+    value: Row, previous: str | None, margin_of_safety: float, rule: SignalRule, now: datetime
 ) -> Row:
     """`previous` is the state the reader was last told, if any."""
     figures = json.loads(value["evidence"])
-    margin = figures.get("margin")
-    state, reason = _state(value, technical, figures, previous, margin_of_safety, rule)
+    state, reason = _state(value, figures, previous, margin_of_safety, rule)
     evidence = {
-        "margin": margin,
+        "margin": figures.get("margin"),
         "previous": previous,
-        "verdicts": {row["lens"]: row["verdict"] for row in (value, technical)},
-        "rule_versions": {row["lens"]: row["rule_version"] for row in (value, technical)},
+        "value_verdict": value["verdict"],
+        "value_rule_version": value["rule_version"],
     }
     return {
         "symbol": value["symbol"],
@@ -48,12 +42,7 @@ def view(
 
 
 def _state(
-    value: Row,
-    technical: Row,
-    figures: dict,
-    previous: str | None,
-    margin_of_safety: float,
-    rule: SignalRule,
+    value: Row, figures: dict, previous: str | None, margin_of_safety: float, rule: SignalRule
 ) -> tuple[State, str]:
     if value["verdict"] == "no_data":
         return "no_data", value["reason"]
@@ -65,13 +54,8 @@ def _state(
     limit = figures["value_high"] * (1 - (rule.price_buffer if previous == "expensive" else 0))
     if figures["price"] > limit:
         return "expensive", "the price is above the high value"
-    if technical["verdict"] == "no_data":
-        return "no_data", technical["reason"]
-    uptrend = technical["verdict"] == "positive"
-    trend = "in an uptrend" if uptrend else "in a downtrend"
     margin = figures["margin"]  # none when the base value is not positive
-    if margin is not None and margin >= margin_of_safety - (
-        rule.price_buffer if previous in CHEAP else 0
-    ):
-        return "act" if uptrend else "wait", f"good and cheap, {trend}"
-    return "watch" if uptrend else "skip", f"good but not cheap enough, {trend}"
+    enough = margin_of_safety - (rule.price_buffer if previous == "act" else 0)
+    if margin is not None and margin >= enough:
+        return "act", "good and cheap"
+    return "watch", "good but not cheap enough"
