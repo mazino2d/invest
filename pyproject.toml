@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Investment analysis: value decides, the trend is for reference"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["httpx>=0.27", "pyarrow>=17", "tzdata"]
+dependencies = ["httpx>=0.27", "jinja2>=3.1", "pyarrow>=17", "tzdata"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff==0.15.7"]
@@ -20,7 +20,7 @@ invest = "invest.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-invest = ["config.toml"]
+invest = ["config.toml", "dashboard/templates/*", "dashboard/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

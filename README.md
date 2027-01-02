@@ -34,10 +34,12 @@ python3.12 -m venv .venv
 | `invest daily` | Update the data and the views, and send a Telegram message when something changed or data failed |
 | `invest daily --weekly` | The same, but report every stock |
 | `invest daily --print` | Print the messages instead of sending them. Refused in CI, where logs are public |
+| `invest dashboard` | Write the private pages from the stored data |
 | `invest probe` | Check that the source has the prices and reports the analysis needs |
 | `invest probe --save DIR` | Also save the raw responses to `DIR` |
 
 `daily` keeps its data in `~/.local/share/invest/data` unless `--data DIR` says otherwise.
+`dashboard` reads it and writes to `~/.local/share/invest/site`, or `--out DIR`.
 Data directories inside a git repo are refused. Commands exit with 1 when something failed.
 
 To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT_ID=` in
@@ -47,6 +49,7 @@ To send messages from this machine, put `TELEGRAM_BOT_TOKEN=` and `TELEGRAM_CHAT
 
 ```text
 ingest → store → value → signals → daily → Telegram
+                                        ↘ dashboard
 ```
 
 - **Rules** live in `src/invest/config.toml`: every threshold, rate and scenario.
@@ -65,6 +68,9 @@ ingest → store → value → signals → daily → Telegram
 - **Messages** report the stocks whose state changed.
 - **Views:** every kind of analysis writes the same table (`VIEWS` in `src/invest/core.py`):
   a verdict, the reason and the figures behind it. A stored view is never changed.
+- **Pages:** an overview, a page for each stock and the health of the data, in Vietnamese. They
+  are static files with charts drawn in, load nothing from elsewhere and work on a phone.
+  They hold private data, so they may only be published behind a login.
 - **Bad data** is never used: the stored prices and the last trend stay, and a message says so.
 
 | Price of a good stock | State |
