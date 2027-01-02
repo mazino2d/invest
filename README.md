@@ -80,7 +80,8 @@ ingest → store → value → signals → daily → Telegram
 | Above its value in the high scenario | `expensive` |
 
 `.github/workflows/daily.yml` runs after the market closes on weekdays and sends a summary
-on Saturday mornings. It copies the data from a private bucket and back.
+on Saturday mornings. It copies the data from a private bucket and back, then publishes the
+pages. Before publishing it checks that the site asks visitors for a login, and stops if not.
 
 ## Checks
 
