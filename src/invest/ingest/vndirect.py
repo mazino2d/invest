@@ -59,6 +59,10 @@ class VndirectClient:
         query = f"code:{symbol}~reportType:{period}~fiscalDate:gte:{since}"
         return self._get("financial_statements", query)
 
+    def index_members(self, index: str) -> list[str]:
+        """Symbols in the index today. The API keeps no history of them."""
+        return sorted(row["code"] for row in self._get("stocks", f"indexCode:{index}"))
+
     def ratio(self, symbol: str, code: str, since: date) -> list[Row]:
         """One ratio over time, as computed by VNDIRECT, oldest first."""
         query = f"code:{symbol}~ratioCode:{code}~reportDate:gte:{since}"

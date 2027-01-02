@@ -1,20 +1,8 @@
-# Assets to follow and the thresholds of every rule. Changing a rule's thresholds changes
+# What to follow, and the thresholds of every rule. Changing a rule's thresholds changes
 # its results: raise its `version` too, so stored views say which rule made them.
 
-[[assets]]
-symbol = "VCB"
-kind = "stock"
-currency = "VND"
-
-[[assets]]
-symbol = "FPT"
-kind = "stock"
-currency = "VND"
-
-[[assets]]
-symbol = "HPG"
-kind = "stock"
-currency = "VND"
+index = "VN30"
+index_size = 30
 
 [technical]
 version = 1
@@ -23,3 +11,51 @@ average_days = 200
 buffer = 0.02
 # ...or closes on the other side of it this many days in a row.
 confirm_days = 5
+
+[value]
+version = 1
+# How far below the base value the price must be.
+margin_of_safety = 0.30
+tax_rate = 0.20
+forecast_years = 10
+# Share of a bank's profit that stays in the bank. Vietnamese banks pay mostly in shares.
+bank_retention = 0.80
+
+[value.filters]
+# Return on equity: at least `roe` in at least `roe_years` of the last five years.
+roe = 0.15
+roe_years = 4
+# Banks
+bad_debt = 0.02
+bad_debt_coverage = 1.0
+# The interest margin may fall to this share of its five-year median.
+margin_kept = 0.85
+# Accrued interest growing this much faster than loans over a year is a warning, not a failure.
+accrued_interest_excess = 0.05
+# Companies
+net_debt_to_ebitda = 3.0
+interest_cover = 5.0
+cash_conversion = 0.80
+
+# Annual rates, in VND terms. `growth_cap` limits what past sales growth can promise.
+# `terminal_roe_spread` is what a bank still earns above its cost of equity at the end.
+[value.scenarios.low]
+cost_of_equity = 0.145
+cost_of_capital = 0.130
+growth_cap = 0.06
+terminal_growth = 0.03
+terminal_roe_spread = 0.0
+
+[value.scenarios.base]
+cost_of_equity = 0.130
+cost_of_capital = 0.115
+growth_cap = 0.10
+terminal_growth = 0.04
+terminal_roe_spread = 0.01
+
+[value.scenarios.high]
+cost_of_equity = 0.115
+cost_of_capital = 0.100
+growth_cap = 0.14
+terminal_growth = 0.05
+terminal_roe_spread = 0.02

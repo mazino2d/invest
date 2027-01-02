@@ -1,75 +1,46 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
+from conftest import FRIDAY, bars
 
-from invest import cli, daily
-from invest.core import Asset, Config, DataError, TechnicalRule, last_final_day, weekdays_after
-from invest.ingest.vndirect import VndirectClient
+from invest import cli, notify
+from invest.core import DataError, last_final_day, weekdays_after
 from invest.notify import NotifyError, Telegram, describe
 from invest.store import Store
 
-CONFIG = Config(
-    assets=(Asset("AAA", "stock", "VND"), Asset("BBB", "stock", "VND")),
-    technical=TechnicalRule(version=1, average_days=3, buffer=0.02, confirm_days=5),
-)
-FRIDAY = date(2026, 1, 9)
 EVENING = datetime(2026, 1, 9, 11, 37, tzinfo=UTC)  # 18:37 in Vietnam
 
 
-def bars(*closes, last=FRIDAY):
-    """One bar a day, ending on `last`."""
-    return [
-        {
-            "date": str(last - timedelta(days=len(closes) - 1 - i)),
-            "close": close,
-            "nmVolume": 1000.0,
-            **{field: close for field in ("adOpen", "adHigh", "adLow", "adClose")},
-        }
-        for i, close in enumerate(closes)
-    ]
-
-
-class World:
-    """A made-up market, a store and a phone."""
-
-    def __init__(self, root):
-        self.store = Store(root)
-        self.market = {"AAA": bars(10, 10, 10, 10.5), "BBB": bars(20, 20, 20, 19)}
-        self.messages = []
-
-    def run(self, now=EVENING, send=None, **options):
-        client = VndirectClient(httpx.MockTransport(self._serve), lambda _: None)
-        send = send or self.messages.append
-        return daily.run(client, self.store, CONFIG, send, now, **options)
-
-    def _serve(self, request):
-        rows = next(v for k, v in self.market.items() if f"code:{k}" in str(request.url))
-        if rows is None:
-            return httpx.Response(403)
-        return httpx.Response(200, json={"data": rows, "totalElements": len(rows)})
-
-
-@pytest.fixture
-def world(tmp_path):
-    return World(tmp_path)
-
-
-def test_first_run_introduces_every_asset_then_stays_silent(world):
-    world.run()
+def test_first_run_introduces_every_stock_then_stays_silent(world):
+    result = world.run(EVENING)
+    assert result.problems == []
     assert len(world.messages) == 1
-    assert "AAA: 🟢" in world.messages[0] and "BBB: 🔴" in world.messages[0]
-    world.run()
+    assert "AAA 10.500" in world.messages[0] and "BBB 19.000" in world.messages[0]
+    world.run(EVENING)
     assert len(world.messages) == 1
 
 
-def test_reports_only_what_changed(world):
-    world.run()
-    world.market["AAA"] = bars(10, 10, 10, 10.5, 10.5, 10.5, 9.6, last=FRIDAY + timedelta(days=3))
-    world.market["BBB"] = bars(20, 20, 20, 19, 19, 19, 19, last=FRIDAY + timedelta(days=3))
-    world.run(now=EVENING + timedelta(days=3))
+def test_reports_a_new_trend_only_for_good_stocks(world):
+    world.ratios["AAA"]["BAD_LOANS_RATIO_AQ"] = 0.05
+    world.run(EVENING)
+    monday = FRIDAY + timedelta(days=3)
+    world.market["AAA"] = bars(10, 10, 10, 10.5, 10.5, 10.5, 9.6, last=monday)
+    world.market["BBB"] = bars(20, 20, 20, 19, 19, 19, 21, last=monday)
+    world.run(EVENING + timedelta(days=3))
     assert len(world.messages) == 2
-    assert "AAA: 🔴" in world.messages[1] and "BBB" not in world.messages[1]
+    assert "BBB" in world.messages[1] and "AAA" not in world.messages[1]
+
+
+def test_reports_a_price_that_became_cheap(world):
+    world.market["AAA"] = bars(*[20 * 0.9**i for i in range(4)])
+    world.run(EVENING)
+    monday = FRIDAY + timedelta(days=3)
+    world.market["AAA"] = bars(*[20 * 0.9**i for i in range(12)], last=monday)
+    world.store.save_prices("AAA", [])
+    world.run(EVENING + timedelta(days=3))
+    assert "🟢 AAA" in world.messages[-1]
 
 
 def test_a_message_that_failed_is_sent_on_the_next_run(world):
@@ -77,21 +48,21 @@ def test_a_message_that_failed_is_sent_on_the_next_run(world):
         raise NotifyError("down")
 
     with pytest.raises(NotifyError):
-        world.run(send=broken)
+        world.run(EVENING, send=broken)
     assert world.store.prices("AAA")  # the data is kept
-    world.run()
+    world.run(EVENING)
     assert len(world.messages) == 1
 
 
-def test_bad_data_keeps_stored_prices_and_the_other_asset_goes_on(world):
-    world.run()
+def test_bad_data_keeps_stored_prices_and_the_other_stock_goes_on(world):
+    world.run(EVENING)
     before = world.store.prices("AAA")
     world.market["AAA"] = bars(10, 10, 10, 5)  # a split the source did not adjust
-    result = world.run()
+    result = world.run(EVENING)
     assert result.problems == ["AAA: impossible price move on 2026-01-09"]
     assert list(result.updated) == ["BBB"]
     assert world.store.prices("AAA") == before
-    assert "giữ trạng thái cũ" in world.messages[-1]
+    assert "giữ số liệu cũ" in world.messages[-1]
 
 
 @pytest.mark.parametrize(
@@ -106,43 +77,87 @@ def test_bad_data_keeps_stored_prices_and_the_other_asset_goes_on(world):
     ],
 )
 def test_refuses_bad_data(world, market, problem):
-    world.run()
+    world.run(EVENING)
     world.market["AAA"] = market
-    assert problem in world.run().problems[0]
+    assert problem in world.run(EVENING).problems[0]
 
 
 def test_ignores_a_day_that_is_still_trading(world):
-    result = world.run(now=datetime(2026, 1, 9, 4, 0, tzinfo=UTC))  # 11:00 in Vietnam
+    result = world.run(datetime(2026, 1, 9, 4, 0, tzinfo=UTC))  # 11:00 in Vietnam
     assert result.updated["AAA"] == FRIDAY - timedelta(days=1)
 
 
 def test_warns_when_prices_stop_coming(world):
-    world.run()
-    world.run(now=EVENING + timedelta(days=4))  # Tuesday: two weekdays
+    world.run(EVENING)
+    world.run(EVENING + timedelta(days=4))  # Tuesday: two weekdays
     assert len(world.messages) == 1
-    world.run(now=EVENING + timedelta(days=5))
+    world.run(EVENING + timedelta(days=5))
     assert "AAA, BBB chưa có giá mới từ 09/01" in world.messages[-1]
 
 
 def test_weekly_reports_everything_and_counts_as_notified(world):
-    world.run(weekly=True)
-    world.run()
+    world.run(EVENING, weekly=True)
+    world.run(EVENING)
     assert len(world.messages) == 1 and "Tổng kết tuần" in world.messages[0]
 
 
 def test_a_stored_view_never_changes(world):
-    world.run()
+    world.run(EVENING)
     first = world.store.views("technical", FRIDAY)
     world.market["AAA"] = bars(10, 10, 10, 9.5)
-    world.run()
+    world.run(EVENING)
     assert world.store.views("technical", FRIDAY) == first
     assert [view["symbol"] for view in first] == ["AAA", "BBB"]
 
 
-def test_unreadable_stored_prices_stop_the_asset(world):
-    world.run()
+def test_unreadable_stored_prices_stop_the_stock(world):
+    world.run(EVENING)
     (world.store.root / "prices" / "AAA.parquet").write_text("broken")
-    assert "cannot read" in world.run().problems[0]
+    assert "cannot read" in world.run(EVENING).problems[0]
+
+
+def test_reports_are_asked_for_once_a_week(world):
+    world.run(EVENING)
+    assert "financial_statements" in world.requests
+    world.run(EVENING + timedelta(days=1))
+    assert "financial_statements" not in world.requests
+    world.run(EVENING + timedelta(days=7))
+    assert "financial_statements" in world.requests
+
+
+def test_stored_reports_are_used_when_a_refresh_fails(world):
+    world.run(EVENING)
+    world.lines["AAA"] = None
+    result = world.run(EVENING + timedelta(days=7))
+    assert result.problems == ["AAA: financial_statements: HTTP 403"]
+    view = world.store.views("value", FRIDAY)[0]
+    assert view["verdict"] != "no_data"
+    assert "📊" not in "".join(world.messages[1:])  # no verdict changed
+
+
+def test_follows_the_index(world):
+    world.run(EVENING)
+    world.members = ["AAA", "CCC"]
+    world.market["CCC"], world.lines["CCC"] = world.market["BBB"], world.lines["BBB"]
+    world.ratios["CCC"] = world.ratios["BBB"]
+    result = world.run(EVENING)
+    assert (result.joined, result.left) == (["CCC"], ["BBB"])
+    assert "VN30 thêm CCC, bỏ BBB" in world.messages[1]
+    assert world.store.prices("BBB")  # history stays
+
+
+def test_keeps_the_known_index_when_the_source_sends_part_of_it(world):
+    world.run(EVENING)
+    world.members = ["AAA"]
+    result = world.run(EVENING)
+    assert list(result.updated) == ["AAA", "BBB"]
+    assert result.problems == ["VN30: 1 members instead of 2"]
+
+
+def test_an_unknown_index_stops_the_run(world):
+    world.members = []
+    with pytest.raises(DataError, match="0 members"):
+        world.run(EVENING)
 
 
 def test_market_clock():
@@ -151,14 +166,45 @@ def test_market_clock():
     assert weekdays_after(FRIDAY, FRIDAY + timedelta(days=3)) == 1
 
 
-def test_message_line():
-    view = {
-        "symbol": "AAA",
+def test_message_lines():
+    technical = {
         "verdict": "negative",
-        "evidence": '{"adj_close": 44050, "average": 59490, "average_days": 200,'
-        ' "distance": -0.2595}',
+        "evidence": '{"average": 59490, "average_days": 200, "distance": -0.2595}',
     }
-    assert describe(view) == "AAA: 🔴 Xu hướng gãy. Giá 44.050, MA200 59.490 (-25,9%)"
+
+    def line(verdict, **evidence):
+        evidence = json.dumps({"price": 44050, **evidence})
+        view = {"symbol": "AAA", "verdict": verdict, "evidence": evidence}
+        return describe({"value": view, "technical": technical})
+
+    values = {"value_low": 44245, "value_base": 53351, "value_high": 68928}
+    assert line("neutral", margin=0.1743, **values) == (
+        "🟡 AAA 44.050: tốt, chưa đủ rẻ, giá trị 53.351 (44.245–68.928), rẻ hơn 17%. "
+        "Xu hướng gãy, -26% so với MA200"
+    )
+    assert "đắt hơn 5%" in line("neutral", margin=-0.05, **values)
+    assert line("negative", failed=["roe", "bad_debt"]) == "🔴 AAA 44.050: trượt ROE, nợ xấu"
+    assert line("negative", failed=["roe"], warnings=["accrued_interest"]).endswith(
+        "trượt ROE. ⚠️ lãi dự thu"
+    )
+    assert line("no_data").startswith("⚪ AAA 44.050: chưa định giá được")
+
+
+def test_every_filter_has_a_name_for_the_reader(world):
+    world.run(EVENING)
+    used = {
+        check["name"]
+        for view in world.store.views("value", FRIDAY)
+        for check in json.loads(view["evidence"])["filters"]
+    }
+    assert used == set(notify.FILTERS)
+
+
+def test_long_messages_are_split_between_lines():
+    lines = [f"{i} " + "x" * 90 for i in range(100)]
+    parts = notify.split("\n".join(lines))
+    assert len(parts) == 3 and all(len(part) <= notify.MAX_LENGTH for part in parts)
+    assert "\n".join(parts).splitlines() == lines
 
 
 def test_telegram_errors_never_show_the_token():
