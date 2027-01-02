@@ -99,4 +99,4 @@ def test_refuses_to_save_inside_a_git_repo(tmp_path, capsys):
     (tmp_path / ".git").mkdir()
     with pytest.raises(SystemExit):
         cli.main(["probe", "--save", str(tmp_path / "data")])
-    assert "outside a git repo" in capsys.readouterr().err
+    assert "inside a git repo" in capsys.readouterr().err

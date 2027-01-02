@@ -1,0 +1,25 @@
+# Assets to follow and the thresholds of every rule. Changing a rule's thresholds changes
+# its results: raise its `version` too, so stored views say which rule made them.
+
+[[assets]]
+symbol = "VCB"
+kind = "stock"
+currency = "VND"
+
+[[assets]]
+symbol = "FPT"
+kind = "stock"
+currency = "VND"
+
+[[assets]]
+symbol = "HPG"
+kind = "stock"
+currency = "VND"
+
+[technical]
+version = 1
+average_days = 200
+# The trend changes when the price closes this far beyond the average...
+buffer = 0.02
+# ...or closes on the other side of it this many days in a row.
+confirm_days = 5
