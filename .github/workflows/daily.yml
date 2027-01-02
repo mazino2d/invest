@@ -1,7 +1,7 @@
 name: Daily
 
-# Logs are public: `invest` prints symbols, dates and errors only. Never upload the data
-# directory as an artifact or add --print.
+# Logs are public: `invest` prints symbols, dates and errors only. Never upload the data or
+# the pages as an artifact, or add --print.
 on:
   schedule:
     - cron: "37 11 * * 1-5" # 18:37 in Vietnam, after the market closes
@@ -29,6 +29,7 @@ jobs:
     env:
       BUCKET: gs://${{ vars.DATA_BUCKET }}
       DATA: ${{ github.workspace }}/../invest-data
+      SITE: ${{ github.workspace }}/../invest-site
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,5 +60,42 @@ jobs:
           invest daily --data "$DATA" "${args[@]}"
       # Also after a failed run: prices that were fine are saved, and so is what was sent.
       - name: Upload data
+        id: upload
         if: always() && steps.download.outcome == 'success'
         run: gcloud storage rsync "$DATA" "$BUCKET" --recursive --checksums-only --no-user-output-enabled
+
+      # The pages come last, so a failure here stops neither the messages nor the data. They
+      # are also published after a failed run, since they show what went wrong.
+      - name: Write pages
+        id: pages
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' && vars.DASHBOARD_PROJECT != '' }}
+        run: invest dashboard --data "$DATA" --out "$SITE"
+      # Publish only when a visitor who is not signed in is sent to the login, both on the
+      # main address and on the preview address that every deployment also gets.
+      - name: Check the login
+        id: login
+        if: ${{ !cancelled() && steps.pages.outcome == 'success' }}
+        env:
+          URL: ${{ vars.DASHBOARD_URL }}
+        run: |
+          for address in "$URL" "https://preview-check.${URL#https://}"; do
+            answer=$(curl --silent --show-error --max-time 10 --retry 3 --retry-all-errors \
+              --output /dev/null --write-out '%{http_code} %{redirect_url}' "$address")
+            if [[ "$answer" != "302 https://"*".cloudflareaccess.com/cdn-cgi/access/login/"* ]]; then
+              echo "::error::$address does not ask for a login, so nothing was published"
+              exit 1
+            fi
+            echo "ok    $address asks for a login"
+          done
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() && steps.login.outcome == 'success' }}
+        with:
+          node-version: "22"
+      - name: Publish pages
+        if: ${{ !cancelled() && steps.login.outcome == 'success' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PROJECT: ${{ vars.DASHBOARD_PROJECT }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --yes wrangler@4.177.0 pages deploy "$SITE" --project-name "$PROJECT" --branch main --commit-dirty=true
