@@ -14,6 +14,8 @@ RATIO_YEARS = 6
 
 FORMS = {1: "company", 101: "bank"}  # by the code of the balance sheet
 STATEMENT_NAMES = {1: "balance", 2: "income", 3: "cash_flow"}
+# Brokers have the form "other" and their statements are stored under these names.
+BROKER_STATEMENTS = {"89.0": "balance", "90.0": "income", "91.0": "cash_flow"}
 TOTAL_ASSETS, LIABILITIES, EQUITY = 12700, 13000, 14000
 
 RATIOS = {
@@ -72,6 +74,26 @@ def fetch_ratios(client: VndirectClient, symbol: str, form: str, now: datetime) 
         for name, code in wanted.items()
         for row in client.ratio(symbol, code, since)
         if row.get("value") is not None
+    ]
+
+
+def fetch_lines(client: VndirectClient) -> list[Row]:
+    """The name of every report line, by the form, statement and item it is stored under."""
+    models = {
+        base + number: (form, name)
+        for base, form in ((0, "company"), (100, "bank"))
+        for number, name in STATEMENT_NAMES.items()
+    } | {int(float(name)): ("other", name) for name in BROKER_STATEMENTS}
+    return [
+        {
+            "form": form,
+            "statement": statement,
+            "item": int(row["itemCode"]),
+            "name": row["itemVnName"],
+            "name_en": row["itemEnName"],
+        }
+        for row in client.statement_lines(sorted(models))
+        for form, statement in [models[int(row["modelType"])]]
     ]
 
 

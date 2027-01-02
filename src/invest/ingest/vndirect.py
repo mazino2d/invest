@@ -59,6 +59,10 @@ class VndirectClient:
         query = f"code:{symbol}~reportType:{period}~fiscalDate:gte:{since}"
         return self._get("financial_statements", query)
 
+    def statement_lines(self, models: list[int]) -> list[Row]:
+        """The name of every line of these statements."""
+        return self._get("financial_models", f"modelType:{','.join(map(str, models))}")
+
     def index_members(self, index: str) -> list[str]:
         """Symbols in the index today. The API keeps no history of them."""
         return sorted(row["code"] for row in self._get("stocks", f"indexCode:{index}"))

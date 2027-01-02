@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 
+from invest.core import read_env_file
 from invest.store import Row
 
 CONFIG_FILE = Path.home() / ".config" / "invest" / "telegram.env"
@@ -56,7 +57,7 @@ class Telegram:
 
     @classmethod
     def from_config(cls, path: Path = CONFIG_FILE) -> "Telegram":
-        values = _read_env_file(path)
+        values = read_env_file(path)
         token = os.environ.get(TOKEN) or values.get(TOKEN)
         chat = os.environ.get(CHAT) or values.get(CHAT)
         if not token or not chat:
@@ -195,14 +196,3 @@ def _refusal(response: httpx.Response) -> str:
 
 def thousands(value: float) -> str:
     return f"{value:,.0f}".replace(",", ".")
-
-
-def _read_env_file(path: Path) -> dict[str, str]:
-    if not path.exists():
-        return {}
-    pairs = (line.strip().removeprefix("export ").partition("=") for line in _lines(path))
-    return {name.strip(): value.strip().strip("\"'") for name, _, value in pairs}
-
-
-def _lines(path: Path) -> list[str]:
-    return [line for line in path.read_text().splitlines() if "=" in line]
